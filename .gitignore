@@ -1,0 +1,8 @@
+target/
+.DS_Store
+
+# Fase 0: nada de esto se publica
+fase0/fotos/
+fase0/modelos/
+fase0/diccionario/
+fase0/resultados/

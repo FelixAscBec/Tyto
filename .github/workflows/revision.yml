@@ -86,7 +86,8 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - uses: actions/cache@v6
+      - uses: actions/cache/restore@v6
+        id: cache
         with:
           path: |
             ~/.cargo/registry
@@ -111,6 +112,21 @@ jobs:
         run: |
           npm ci
           npx tauri build --ci
+          mv target/release/bundle instaladores
+      # Se guarda aquí, y no al final, para no repetir media hora de construcción si algo falla después.
+      - uses: actions/cache/save@v6
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+            recursos/modelos
+            recursos/diccionario
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - name: Revisar que no incluya telemetría
+        run: |
+          # ONNX Runtime puede traer con qué avisar a Microsoft de su uso. El de `ort` no lo trae.
+          if grep -aq "events.data.microsoft.com" target/release/tyto*; then exit 1; fi
       - name: Revisar el código
         run: cargo clippy --release -p tyto -- -D warnings
       - name: Revisar que las licencias estén al día
@@ -123,16 +139,16 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           echo "Pide glibc $(objdump -T target/release/tyto | grep -oP 'GLIBC_\K[0-9.]+' | sort -uV | tail -1)"
-          sudo apt-get install -y ./target/release/bundle/deb/*.deb
-          chmod +x target/release/bundle/appimage/*.AppImage
+          sudo apt-get install -y ./instaladores/deb/*.deb
+          chmod +x instaladores/appimage/*.AppImage
           cat > sin-red.sh <<'FIN'
           ip link set lo up
           if curl -sS -m 5 https://github.com -o /dev/null; then echo "Hay internet"; exit 1; fi
-          for app in /usr/bin/tyto target/release/bundle/appimage/*.AppImage; do
+          for app in /usr/bin/tyto instaladores/appimage/*.AppImage; do
             echo "== $app"
             runuser -u "$QUIEN" -- env PATH="$PATH" XDG_DATA_HOME="$(runuser -u "$QUIEN" -- mktemp -d)" \
               dbus-run-session -- xvfb-run -a -s "-screen 0 1280x820x24" \
-              node pruebas/instalada.mjs "$app" "capturas/${app##*.}" || exit 1
+              node pruebas/instalada.mjs "$app" "capturas/$(basename "$app")" || exit 1
           done
           FIN
           sudo env PATH="$PATH" QUIEN="$USER" unshare --net bash sin-red.sh
@@ -141,13 +157,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $dumpbin = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest `
-            -find "VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
-          $bibliotecas = & $dumpbin /nologo /dependents target\release\tyto.exe
-          $bibliotecas
-          if ($bibliotecas -match 'MSVCP140|VCRUNTIME140') { throw "Pide el Visual C++ de Microsoft, que no todos tienen" }
-
-          Start-Process (Get-Item target\release\bundle\nsis\*.exe) -ArgumentList /S -Wait
+          Start-Process (Get-Item instaladores\nsis\*.exe) -ArgumentList /S -Wait
           $tyto = "$env:LOCALAPPDATA\Tyto\tyto.exe"
           $web = Get-Item "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe"
           foreach ($programa in @($tyto) + $web.FullName) {
@@ -156,11 +166,21 @@ jobs:
           node pruebas\instalada.mjs $tyto capturas\windows
           exit $LASTEXITCODE
 
+      - name: Revisar que no pida bibliotecas que Windows no trae
+        if: runner.os == 'Windows' && !cancelled()
+        shell: pwsh
+        run: |
+          $dumpbin = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest `
+            -find "VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          $bibliotecas = & $dumpbin /nologo /dependents target\release\tyto.exe
+          $bibliotecas
+          if ($bibliotecas -match 'MSVCP140|VCRUNTIME140') { throw "Pide el Visual C++ de Microsoft, que no todos tienen" }
+
       # Aquí no se puede manejar la ventana: solo se comprueba que se instala y abre.
       - name: Instalar y abrir
         if: runner.os == 'macOS'
         run: |
-          hdiutil attach -nobrowse -mountpoint /tmp/tyto target/release/bundle/dmg/*.dmg
+          hdiutil attach -nobrowse -mountpoint /tmp/tyto instaladores/dmg/*.dmg
           cp -R /tmp/tyto/Tyto.app /Applications/
           codesign --verify --deep --strict /Applications/Tyto.app
           otool -L /Applications/Tyto.app/Contents/MacOS/tyto
@@ -179,20 +199,20 @@ jobs:
         with:
           name: instalador-${{ matrix.sistema }}
           path: |
-            target/release/bundle/dmg/*.dmg
-            target/release/bundle/nsis/*.exe
-            target/release/bundle/deb/*.deb
-            target/release/bundle/rpm/*.rpm
-            target/release/bundle/appimage/*.AppImage
+            instaladores/dmg/*.dmg
+            instaladores/nsis/*.exe
+            instaladores/deb/*.deb
+            instaladores/rpm/*.rpm
+            instaladores/appimage/*.AppImage
           compression-level: 0
           retention-days: 7
-      - name: No guardar los instaladores en la caché
-        run: rm -rf target/release/bundle
 
   # La máquina que construye ya tiene de todo. Estas empiezan casi vacías, como una recién instalada.
   linux:
     name: Probar en ${{ matrix.imagen }}
     needs: app
+    # Aunque falle otro sistema.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     container: ${{ matrix.imagen }}
     timeout-minutes: 20

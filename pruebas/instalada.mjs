@@ -123,8 +123,11 @@ const comprobar = (condicion, que) => {
 
 const ventana = await (process.platform === "win32" ? abrirEnWindows() : abrirEnLinux());
 const { evaluar } = ventana;
-const capturar = async (nombre) =>
+const capturar = async (nombre) => {
+  // Lo que acaba de cambiar puede no estar dibujado todavía.
+  await esperar(500);
   writeFileSync(join(carpeta, `${nombre}.png`), Buffer.from(await ventana.capturar(), "base64"));
+};
 const aLaVista = (id) => `(document.getElementById("${id}")?.checkVisibility() ?? false)`;
 const pulsar = (id) => evaluar(`document.getElementById("${id}").click()`);
 const app = (orden, datos = {}) =>

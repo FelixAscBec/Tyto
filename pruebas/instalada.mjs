@@ -34,15 +34,13 @@ const pedir = async (ruta, opciones) => {
   return datos;
 };
 
-/** En Windows la ventana es Edge: se maneja con su protocolo de depuración. */
+/**
+ * En Windows la ventana es Edge: se maneja con su protocolo de depuración. Antes hay que abrir el
+ * puerto en el registro, como hace `revision.yml`: Edge ignora la variable de entorno equivalente
+ * si la app corre como administrador, y así corre en GitHub.
+ */
 async function abrirEnWindows() {
-  const app = spawn(ejecutable, {
-    stdio: "inherit",
-    env: {
-      ...process.env,
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PUERTO} --remote-allow-origins=*`,
-    },
-  });
+  const app = spawn(ejecutable, { stdio: "inherit" });
   app.on("exit", (codigo) => console.log(`La app se cerró con el código ${codigo}`));
   const pagina = await insistir("abrir la ventana", 60, async () =>
     (await pedir("/json/list")).find((p) => p.type === "page" && p.url.includes("tauri")),
@@ -90,7 +88,13 @@ async function abrirEnLinux() {
     env: { ...process.env, TAURI_WEBVIEW_AUTOMATION: "true" },
   });
   const enviar = async (ruta, cuerpo) =>
-    (await pedir(ruta, { method: "POST", body: JSON.stringify(cuerpo) })).value;
+    (
+      await pedir(ruta, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(cuerpo),
+      })
+    ).value;
   await insistir("arrancar WebKitWebDriver", 20, () => pedir("/status"));
   const { sessionId } = await enviar("/session", {
     capabilities: {

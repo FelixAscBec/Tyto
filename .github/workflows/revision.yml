@@ -123,6 +123,17 @@ jobs:
             recursos/modelos
             recursos/diccionario
           key: ${{ steps.cache.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: instalador-${{ matrix.sistema }}
+          path: |
+            instaladores/dmg/*.dmg
+            instaladores/nsis/*.exe
+            instaladores/deb/*.deb
+            instaladores/rpm/*.rpm
+            instaladores/appimage/*.AppImage
+          compression-level: 0
+          retention-days: 7
       - name: Revisar que no incluya telemetría
         run: |
           # ONNX Runtime puede traer con qué avisar a Microsoft de su uso. El de `ort` no lo trae.
@@ -163,22 +174,12 @@ jobs:
           foreach ($programa in @($tyto) + $web.FullName) {
             New-NetFirewallRule -DisplayName "Sin red" -Direction Outbound -Action Block -Program $programa | Out-Null
           }
+          # Para que la prueba pueda manejar la ventana.
+          $politica = "HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
+          New-Item $politica -Force | Out-Null
+          Set-ItemProperty $politica tyto.exe "--remote-debugging-port=9333 --remote-allow-origins=*"
           node pruebas\instalada.mjs $tyto capturas\windows
           exit $LASTEXITCODE
-
-      - name: Mostrar qué pasó
-        if: runner.os == 'Windows' && failure()
-        shell: pwsh
-        run: |
-          Get-ChildItem "$env:LOCALAPPDATA\Tyto" | Format-Table Name, Length
-          Get-CimInstance Win32_Process | Where-Object Name -match 'tyto|webview' | Format-List Name, CommandLine
-          Get-WinEvent -LogName Application -MaxEvents 30 | Where-Object LevelDisplayName -eq Error | Format-List Message
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $pantalla = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $imagen = New-Object System.Drawing.Bitmap $pantalla.Width, $pantalla.Height
-          [System.Drawing.Graphics]::FromImage($imagen).CopyFromScreen(0, 0, 0, 0, $imagen.Size)
-          New-Item -ItemType Directory -Force capturas | Out-Null
-          $imagen.Save("$PWD\capturas\pantalla.png")
 
       # La máquina de GitHub ya tiene las de Visual C++, así que la prueba anterior no lo notaría.
       - name: Revisar que incluya las bibliotecas que Windows no trae
@@ -213,17 +214,6 @@ jobs:
           name: capturas-${{ matrix.sistema }}
           path: capturas
           if-no-files-found: ignore
-          retention-days: 7
-      - uses: actions/upload-artifact@v7
-        with:
-          name: instalador-${{ matrix.sistema }}
-          path: |
-            instaladores/dmg/*.dmg
-            instaladores/nsis/*.exe
-            instaladores/deb/*.deb
-            instaladores/rpm/*.rpm
-            instaladores/appimage/*.AppImage
-          compression-level: 0
           retention-days: 7
 
   # La máquina que construye ya tiene de todo. Estas empiezan casi vacías, como una recién instalada.
@@ -260,7 +250,8 @@ jobs:
           if command -v dnf; then
             dnf install -y nodejs xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon /usr/bin/WebKitWebDriver
           else
-            apt-get install -y nodejs xvfb xauth dbus webkit2gtk-driver
+            apt-get install -y nodejs xvfb xauth dbus
+            apt-get install -y webkit2gtk-driver || apt-get install -y webkitgtk-webdriver
           fi
           dbus-run-session -- xvfb-run -a -s "-screen 0 1280x820x24" \
             node pruebas/instalada.mjs /usr/bin/tyto capturas

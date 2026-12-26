@@ -1,7 +1,7 @@
-# Fase 0: validar el OCR
+# Qué tan bien lee Tyto
 
-Herramienta para medir qué tan bien se leen los libros antes de construir la aplicación.
-No es la aplicación.
+Herramienta para medir la lectura con páginas reales. Usa el mismo núcleo que la aplicación. Con ella
+se eligió el OCR en la fase 0, antes de construir la app.
 
 ## Qué se decidió
 
@@ -55,11 +55,24 @@ cruda del modelo para tener la de cada letra, su segunda opción y las letras qu
 
 Casi todos los avisos de más son nombres propios y ortografía antigua, como «fué».
 
-**Recursos.** Unos 2.1 s por página y un pico de 2.9 GB de memoria con imágenes de 2,800 píxeles de alto.
+**Recursos.** Unos 2.1 s por página, o 2.8 s con los párrafos, y un pico de 2.9 GB de memoria con imágenes de 2,800 píxeles de alto.
+
+**Párrafos.** Un párrafo está bien si es del tipo correcto y empieza y termina donde debe.
+
+| Prueba | Párrafos y notas correctos |
+| --- | ---: |
+| Fotos reales de celular, 5 páginas | 22 de 22 |
+| Fotos simuladas, 16 páginas | 130 de 132 |
+
+Los 2 que faltan están bien cortados, pero son renglones cortos con más de tres letras mal leídas.
+Leído el libro completo, los encabezados se descartan porque se repiten.
+
+La nota al pie se reconoce por el ancho de su letra, entre 0.80 y 0.93 del texto normal. La altura del
+renglón no sirve: crece cuando está inclinado.
 
 **Sistemas.** Las dos páginas de muestra dan el mismo resultado, 0.09 % de error, en Windows x64,
 macOS con Apple Silicon, Ubuntu 24.04 y Ubuntu 26.04. Se revisa en cada cambio con
-`.github/workflows/fase0.yml`. En Ubuntu 22.04 no compila: el ONNX Runtime que descarga `ort`
+`.github/workflows/revision.yml`. En Ubuntu 22.04 no compila: el ONNX Runtime que descarga `ort`
 pide glibc 2.38. Para soportarlo habría que incluir la biblioteca oficial de Microsoft y cargarla
 con la opción `load-dynamic` de `ort`, sin probar.
 
@@ -69,38 +82,31 @@ con la opción `load-dynamic` de `ort`, sin probar.
 - Páginas con varias columnas o con mucho texto dentro de imágenes. Se dejaron fuera 5 páginas así.
 - Mac con procesador Intel: `ort` no publica una versión ya compilada para esa plataforma.
 
-## Qué debe resolver la aplicación
+## Qué falta resolver
 
 - Zonas quemadas por la luz: la letra ya no existe en la foto. Hay que pedir otra foto.
-- El número de página en el margen se pega al renglón de al lado.
-- Las llamadas de nota salen con números normales y elevados mezclados, como `(1⁴)`.
+- El signo `¡` no existe para el modelo, y a veces lee la raya de diálogo `—` como un guion.
 
 ## Cómo usarla
 
-Necesita Rust 1.95 o posterior.
+Desde la carpeta principal, con los modelos ya descargados. Todos los comandos aceptan `--help`.
 
 ```bash
-./descargar.sh            # modelos y diccionario, 64 MB
-./descargar.sh --medium   # además el modelo grande, 139 MB
+cargo run --release -p tyto-fase0 -- humo
+cargo run --release -p tyto-fase0 -- leer carpeta
+cargo run --release -p tyto-fase0 -- medir carpeta
+cargo run --release -p tyto-fase0 -- umbral fase0/resultados/medicion.json
+cargo run --release -p tyto-fase0 -- parrafos carpeta
+cargo run --release -p tyto-fase0 -- libro libro.pdf --desde 9 --paginas 20
 ```
 
-Todos los comandos aceptan `--help`.
+Para comparar con el modelo grande: `recursos/descargar.sh --medium`, 139 MB más.
 
-```bash
-cargo run --release -- humo
-cargo run --release -- leer fotos
-cargo run --release -- medir carpeta
-cargo run --release -- umbral resultados/medicion.json
-```
-
-`medir` necesita la transcripción correcta en `foto.txt`, junto a `foto.jpg`. Las fotos HEIC hay que
+`medir` necesita la transcripción correcta en `foto.txt`, junto a `foto.jpg`, y `parrafos` la
+necesita en `foto.parrafos.txt`, con un párrafo por línea. Las fotos HEIC hay que
 convertirlas antes a JPG.
 
-`fotos/`, `modelos/`, `diccionario/` y `resultados/` quedan fuera de git. En pantalla solo salen
+`fase0/fotos/`, `fase0/resultados/` y `recursos/` quedan fuera de git, salvo el script de descarga. En pantalla solo salen
 cifras: el texto de los libros se guarda en `resultados/`.
 
-## Licencias
-
-- `oar-ocr`, PP-OCRv6 y UVDoc: Apache 2.0.
-- Diccionario español de Hunspell: GPL-3.0, LGPL-3.0 o MPL-1.1.
-- `muestra/` contiene texto escrito para este proyecto.
+`muestra/` contiene texto escrito para este proyecto.

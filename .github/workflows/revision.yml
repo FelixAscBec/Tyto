@@ -166,15 +166,34 @@ jobs:
           node pruebas\instalada.mjs $tyto capturas\windows
           exit $LASTEXITCODE
 
-      - name: Revisar que no pida bibliotecas que Windows no trae
-        if: runner.os == 'Windows' && !cancelled()
+      - name: Mostrar qué pasó
+        if: runner.os == 'Windows' && failure()
+        shell: pwsh
+        run: |
+          Get-ChildItem "$env:LOCALAPPDATA\Tyto" | Format-Table Name, Length
+          Get-CimInstance Win32_Process | Where-Object Name -match 'tyto|webview' | Format-List Name, CommandLine
+          Get-WinEvent -LogName Application -MaxEvents 30 | Where-Object LevelDisplayName -eq Error | Format-List Message
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $pantalla = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $imagen = New-Object System.Drawing.Bitmap $pantalla.Width, $pantalla.Height
+          [System.Drawing.Graphics]::FromImage($imagen).CopyFromScreen(0, 0, 0, 0, $imagen.Size)
+          New-Item -ItemType Directory -Force capturas | Out-Null
+          $imagen.Save("$PWD\capturas\pantalla.png")
+
+      # La máquina de GitHub ya tiene las de Visual C++, así que la prueba anterior no lo notaría.
+      - name: Revisar que incluya las bibliotecas que Windows no trae
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $dumpbin = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest `
             -find "VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
-          $bibliotecas = & $dumpbin /nologo /dependents target\release\tyto.exe
-          $bibliotecas
-          if ($bibliotecas -match 'MSVCP140|VCRUNTIME140') { throw "Pide el Visual C++ de Microsoft, que no todos tienen" }
+          $carpeta = "$env:LOCALAPPDATA\Tyto"
+          Get-ChildItem $carpeta | Format-Table Name, Length
+          $pide = & $dumpbin /nologo /dependents "$carpeta\tyto.exe" (Get-Item "$carpeta\*.dll") |
+            Where-Object { $_ -match '^\s+(msvcp|vcruntime|concrt)\S+\.dll$' } | ForEach-Object { $_.Trim() } | Sort-Object -Unique
+          $faltan = $pide | Where-Object { -not (Test-Path "$carpeta\$_") }
+          "Pide: $pide"
+          if ($faltan) { throw "Faltan en el instalador: $faltan" }
 
       # Aquí no se puede manejar la ventana: solo se comprueba que se instala y abre.
       - name: Instalar y abrir

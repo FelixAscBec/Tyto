@@ -43,6 +43,7 @@ async function abrirEnWindows() {
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PUERTO} --remote-allow-origins=*`,
     },
   });
+  app.on("exit", (codigo) => console.log(`La app se cerró con el código ${codigo}`));
   const pagina = await insistir("abrir la ventana", 60, async () =>
     (await pedir("/json/list")).find((p) => p.type === "page" && p.url.includes("tauri")),
   );

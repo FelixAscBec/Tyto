@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import { buscar, crear } from "./dom";
 import * as revision from "./revision";
-import type { Ficha, Resumen } from "./tipos";
+import type { Ajustes, Ficha, Margenes, Resumen } from "./tipos";
 
 const ventana = buscar<HTMLDialogElement>("exportacion");
 const formulario = ventana.querySelector("form") as HTMLFormElement;
@@ -15,19 +15,58 @@ const resultado = buscar("resultado");
 const guardar = buscar<HTMLButtonElement>("guardar-libro");
 const revisar = buscar<HTMLButtonElement>("revisar-dudas");
 const mostrar = buscar<HTMLButtonElement>("mostrar-archivo");
+const deLosMargenes = buscar<HTMLFieldSetElement>("margenes");
+const notasEnSuLugar = buscar("notas-en-su-lugar");
+const LADOS = ["interior", "exterior", "superior", "inferior"] as const;
+/** De la página del PDF, en milímetros. Lo mismo que en `libro.typ`. */
+const HOJA = { ancho: 140, alto: 210 };
 
 let libro: Ficha | null = null;
 let archivo = "";
 
-const elegido = (nombre: "formato" | "portada") =>
+const elegido = (nombre: "formato" | "portada" | "notas") =>
   (formulario.elements.namedItem(nombre) as RadioNodeList).value;
+const margen = (lado: keyof Margenes) => formulario.elements.namedItem(lado) as HTMLInputElement;
+
+const ajustes = (): Ajustes => ({
+  notas_al_final: elegido("notas") === "final",
+  margenes: Object.fromEntries(
+    LADOS.map((lado) => [lado, margen(lado).valueAsNumber]),
+  ) as Margenes,
+});
+
+function ponerAjustes({ notas_al_final, margenes }: Ajustes) {
+  (formulario.elements.namedItem("notas") as RadioNodeList).value = notas_al_final ? "final" : "pie";
+  for (const lado of LADOS) margen(lado).value = String(margenes[lado]);
+  dibujarHojas();
+}
+
+/** Los márgenes solo existen en el PDF: en un EPUB los pone cada lector. */
+function alCambiarDeFormato() {
+  const esPdf = elegido("formato") === "pdf";
+  deLosMargenes.hidden = !esPdf;
+  // Si no se ven, tampoco deben impedir que se exporte.
+  deLosMargenes.disabled = !esPdf;
+  notasEnSuLugar.textContent = esPdf ? "Al pie de su página" : "Al final de cada capítulo";
+}
+
+/** Dos páginas enfrentadas, para ver qué lado es cuál. */
+function dibujarHojas() {
+  const { interior, exterior, superior, inferior } = ajustes().margenes;
+  deLosMargenes.querySelectorAll<HTMLElement>("#hojas i").forEach((texto, i) => {
+    const [izquierda, derecha] = i === 0 ? [exterior, interior] : [interior, exterior];
+    const [x, y] = [100 / HOJA.ancho, 100 / HOJA.alto];
+    texto.style.inset = `${superior * y}% ${derecha * x}% ${inferior * y}% ${izquierda * x}%`;
+  });
+}
 
 /** Muestra la ventana y devuelve el título y el autor con los que quedó el libro. */
 export async function abrir(ficha: Ficha): Promise<Pick<Ficha, "titulo" | "autor">> {
   libro = ficha;
   titulo.value = ficha.titulo;
   autor.value = ficha.autor;
-  await resumir(null);
+  ponerAjustes((await resumir(null)).ajustes);
+  alCambiarDeFormato();
   mostrar.hidden = true;
   resultado.textContent = "";
   ventana.showModal();
@@ -36,15 +75,17 @@ export async function abrir(ficha: Ficha): Promise<Pick<Ficha, "titulo" | "autor
 }
 
 /** Con la cubierta de portada, lo que dice ya no sale en el texto y los capítulos cambian. */
-async function resumir(cubierta: boolean | null) {
-  if (!libro) return;
+async function resumir(cubierta: boolean | null): Promise<Resumen> {
   const resumen = await invoke<Resumen>("resumen", { cubierta });
   (formulario.elements.namedItem("portada") as RadioNodeList).value = resumen.cubierta
     ? "foto"
     : "letras";
   ponerCapitulos(resumen.capitulos);
-  avisos.replaceChildren(...avisosDe(libro, resumen).map((aviso) => crear("li", {}, aviso)));
+  if (libro) {
+    avisos.replaceChildren(...avisosDe(libro, resumen).map((aviso) => crear("li", {}, aviso)));
+  }
   revisar.hidden = resumen.dudas === 0;
+  return resumen;
 }
 
 function ponerCapitulos(nombres: string[]) {
@@ -84,16 +125,25 @@ function avisosDe(ficha: Ficha, resumen: Resumen): string[] {
   if (notas > 0) {
     lista.push(
       notas === 1
-        ? "1 nota no tiene su número en el texto. Irá junto a los párrafos de su página."
-        : `${notas} notas no tienen su número en el texto. Irán junto a los párrafos de su página.`,
+        ? "1 nota no tiene su número en el texto. Saldrá, pero nada llevará a ella."
+        : `${notas} notas no tienen su número en el texto. Saldrán, pero nada llevará a ellas.`,
     );
   }
   if (resumen.capitulos.length === 0) {
     lista.push(
-      "No hay capítulos. Para marcar uno, toca su título en el texto y elige «Título de capítulo».",
+      "No hay capítulos. Para marcar uno, toca su título en el texto y elige «Título 1 (capítulo)».",
     );
   }
   return lista;
+}
+
+/** Con los campos escondidos puede haber quedado alguno vacío. */
+function ajustesValidos(): Ajustes {
+  const { notas_al_final, margenes } = ajustes();
+  for (const lado of LADOS) {
+    if (Number.isNaN(margenes[lado])) margenes[lado] = Number(margen(lado).min);
+  }
+  return { notas_al_final, margenes };
 }
 
 async function exportar() {
@@ -118,6 +168,7 @@ async function exportar() {
       ruta,
       formato,
       cubierta: elegido("portada") === "foto",
+      ajustes: ajustesValidos(),
     });
     resultado.textContent = `Listo: ${archivo.split(/[\\/]/).pop()}`;
     mostrar.hidden = false;
@@ -135,9 +186,13 @@ formulario.addEventListener("submit", (evento) => {
 for (const opcion of formulario.querySelectorAll<HTMLInputElement>('[name="portada"]')) {
   opcion.addEventListener("change", () => void resumir(elegido("portada") === "foto"));
 }
+for (const opcion of formulario.querySelectorAll<HTMLInputElement>('[name="formato"]')) {
+  opcion.addEventListener("change", alCambiarDeFormato);
+}
+deLosMargenes.addEventListener("input", dibujarHojas);
 revisar.addEventListener("click", () => {
   ventana.close();
-  revision.irALaPrimeraDuda();
+  void revision.irALaPrimeraDuda();
 });
 mostrar.addEventListener("click", async () => {
   try {

@@ -44,6 +44,11 @@
       <header>
         <button id="volver" type="button">Biblioteca</button>
         <h1 id="nombre"></h1>
+        <div id="dudas" role="status" hidden>
+          <strong id="cuenta"></strong>
+          <progress id="avance-dudas" aria-label="Dudas resueltas"></progress>
+          <span id="resueltas"></span>
+        </div>
         <p id="avance" role="status"></p>
         <progress id="barra" aria-label="Páginas leídas"></progress>
         <button id="pausa" type="button"></button>
@@ -52,16 +57,82 @@
       </header>
 
       <section id="lado-texto" aria-label="Texto">
-        <div class="herramientas" role="toolbar" aria-label="Revisión">
-          <span id="cuenta" role="status"></span>
-          <button id="anterior" type="button">Duda anterior</button>
-          <button id="siguiente" type="button">Siguiente duda</button>
+        <div class="herramientas" role="toolbar" aria-label="Texto">
+          <div class="grupo" role="group" aria-label="Qué hacer">
+            <button id="modo-revisar" type="button" aria-pressed="true">Revisar</button>
+            <button id="modo-editar" type="button" aria-pressed="false">Editar</button>
+          </div>
+          <div class="grupo" role="group" aria-label="Qué parte del libro">
+            <button id="ver-texto" type="button" aria-pressed="true">Texto</button>
+            <button id="ver-notas" type="button" aria-pressed="false">
+              Notas al pie <span id="cuantas-notas"></span>
+            </button>
+          </div>
           <span class="separador"></span>
           <button id="deshacer" type="button" disabled>Deshacer</button>
           <button id="rehacer" type="button" disabled>Rehacer</button>
           <button id="abrir-busqueda" type="button" aria-expanded="false">Buscar</button>
         </div>
-        <article id="texto" lang="es"></article>
+        <div id="barra-dudas" class="herramientas" role="toolbar" aria-label="Dudas">
+          <button id="anterior" type="button">Duda anterior</button>
+          <button id="siguiente" type="button">Siguiente duda</button>
+        </div>
+        <div id="formato" class="herramientas" role="toolbar" aria-label="Formato" hidden>
+          <div id="formato-texto" class="fila">
+            <select id="formato-tipo" aria-label="Qué es el párrafo">
+              <option value="texto">Texto</option>
+              <option value="titulo">Título 1 (capítulo)</option>
+              <option value="subtitulo">Título 2</option>
+              <option value="apartado">Título 3</option>
+              <option value="subapartado">Título 4</option>
+              <option value="nota">Nota al pie</option>
+              <option value="pie_de_foto">Pie de foto</option>
+            </select>
+            <div class="grupo" role="group" aria-label="Letra">
+              <button id="negrita" type="button" title="Negrita" aria-label="Negrita" aria-pressed="false"><b>N</b></button>
+              <button id="cursiva" type="button" title="Cursiva" aria-label="Cursiva" aria-pressed="false"><i>K</i></button>
+            </div>
+            <select id="sangria" aria-label="Sangría">
+              <option value="primera">Con sangría</option>
+              <option value="ninguna">Sin sangría</option>
+              <option value="bloque">Cita, hacia adentro</option>
+            </select>
+          </div>
+          <div id="formato-imagen" class="fila" hidden>
+            <button id="cambiar-imagen" type="button">Reemplazar imagen</button>
+            <button id="imagen-original" type="button">Volver a la de la foto</button>
+            <select id="ancho-imagen" aria-label="Tamaño de la imagen">
+              <option value="">Tamaño de la foto</option>
+              <option value="25">Un cuarto del ancho</option>
+              <option value="50">La mitad</option>
+              <option value="75">Tres cuartos</option>
+              <option value="100">Todo el ancho</option>
+            </select>
+            <button id="quitar-imagen" type="button">Quitar</button>
+          </div>
+          <div class="grupo" role="group" aria-label="Posición">
+            <button type="button" data-alineacion="izquierda" title="A la izquierda" aria-label="A la izquierda" aria-pressed="false">
+              <svg viewBox="0 0 16 14" aria-hidden="true"><path d="M1 1h14"/><path d="M1 5h9"/><path d="M1 9h14"/><path d="M1 13h6"/></svg>
+            </button>
+            <button type="button" data-alineacion="centro" title="Al centro" aria-label="Al centro" aria-pressed="false">
+              <svg viewBox="0 0 16 14" aria-hidden="true"><path d="M1 1h14"/><path d="M3.5 5h9"/><path d="M1 9h14"/><path d="M5 13h6"/></svg>
+            </button>
+            <button type="button" data-alineacion="derecha" title="A la derecha" aria-label="A la derecha" aria-pressed="false">
+              <svg viewBox="0 0 16 14" aria-hidden="true"><path d="M1 1h14"/><path d="M6 5h9"/><path d="M1 9h14"/><path d="M9 13h6"/></svg>
+            </button>
+            <button type="button" data-alineacion="justificado" title="Justificado" aria-label="Justificado" aria-pressed="false">
+              <svg viewBox="0 0 16 14" aria-hidden="true"><path d="M1 1h14"/><path d="M1 5h14"/><path d="M1 9h14"/><path d="M1 13h14"/></svg>
+            </button>
+          </div>
+          <button id="espacio" type="button" aria-pressed="false">Espacio antes</button>
+          <div class="grupo" role="group" aria-label="Mover el párrafo">
+            <button id="subir" type="button">Subir</button>
+            <button id="bajar" type="button">Bajar</button>
+          </div>
+          <button id="quitar-estilo" type="button">Quitar estilo</button>
+        </div>
+        <article id="texto" class="escrito" lang="es" aria-label="Texto del libro" spellcheck="false"></article>
+        <article id="notas" class="escrito" lang="es" aria-label="Notas al pie" spellcheck="false" hidden></article>
         <form id="mesa" aria-label="Corregir la palabra elegida" hidden>
           <div class="fila">
             <div id="recortes"></div>
@@ -78,14 +149,19 @@
             <button id="signos" type="button"></button>
             <button id="vocabulario" type="button">Agregar al diccionario</button>
             <button id="parrafo" type="button"></button>
+            <button id="mesa-cambiar-imagen" type="button">Reemplazar imagen</button>
+            <button id="mesa-imagen-original" type="button">Volver a la de la foto</button>
+            <button id="editar-parrafo" type="button">Editar el párrafo</button>
             <button id="quitar" type="button">Quitar</button>
           </div>
           <label id="campo-tipo" class="opcion">
             Este párrafo es
             <select id="tipo">
               <option value="texto">Texto</option>
-              <option value="titulo">Título de capítulo</option>
-              <option value="subtitulo">Subtítulo</option>
+              <option value="titulo">Título 1 (capítulo)</option>
+              <option value="subtitulo">Título 2</option>
+              <option value="apartado">Título 3</option>
+              <option value="subapartado">Título 4</option>
               <option value="nota">Nota al pie</option>
               <option value="pie_de_foto">Pie de foto</option>
             </select>
@@ -173,6 +249,28 @@
             <input type="radio" name="portada" value="letras" /> Una con el título y el autor
           </label>
         </fieldset>
+        <fieldset>
+          <legend>Notas al pie</legend>
+          <label class="opcion">
+            <input type="radio" name="notas" value="final" checked /> Todas juntas al final del libro
+          </label>
+          <label class="opcion">
+            <input type="radio" name="notas" value="pie" /> <span id="notas-en-su-lugar"></span>
+          </label>
+        </fieldset>
+        <fieldset id="margenes" hidden>
+          <legend>Márgenes, en milímetros</legend>
+          <div class="fila" id="con-hojas">
+            <div id="hojas" aria-hidden="true"><div><i></i></div><div><i></i></div></div>
+            <div id="campos-de-margenes">
+              <label>Interior <input type="number" name="interior" min="10" max="45" step="0.5" required /></label>
+              <label>Exterior <input type="number" name="exterior" min="10" max="45" step="0.5" required /></label>
+              <label>Superior <input type="number" name="superior" min="10" max="45" step="0.5" required /></label>
+              <label>Inferior <input type="number" name="inferior" min="10" max="45" step="0.5" required /></label>
+            </div>
+          </div>
+          <p class="ayuda">El interior es el del lomo. De 10 a 45 mm.</p>
+        </fieldset>
         <details>
           <summary id="cuantos-capitulos"></summary>
           <ol id="capitulos"></ol>
@@ -182,7 +280,7 @@
           <p id="resultado" role="status"></p>
           <button id="mostrar-archivo" type="button">Mostrar en la carpeta</button>
         </div>
-        <div class="fila">
+        <div id="acciones-de-exportar" class="fila">
           <button id="guardar-libro" class="principal" type="submit">Exportar</button>
           <button id="revisar-dudas" type="button">Revisar las dudas</button>
           <button id="cerrar-exportacion" type="button">Cerrar</button>

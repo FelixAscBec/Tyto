@@ -11,6 +11,8 @@ use image::imageops::{FilterType, resize};
 
 /// En pantalla no hace falta la foto completa, que puede pesar varios megas.
 pub const ALTO_DE_HOJA: u32 = 1600;
+/// Para imprimir una imagen a página completa.
+pub const ALTO_DE_IMAGEN: u32 = 2400;
 pub const ALTO_DE_PORTADA: u32 = 480;
 pub const ALTO_DE_MINIATURA: u32 = 320;
 

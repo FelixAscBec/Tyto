@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { message } from "@tauri-apps/plugin-dialog";
 import { buscar, crear } from "./dom";
+import * as editor from "./editor";
 import * as paginas from "./paginas";
 import * as texto from "./texto";
 import type { Accion, Aviso, Detalle, Palabra, TipoDeParrafo } from "./tipos";
@@ -18,7 +19,13 @@ const vocabulario = buscar<HTMLButtonElement>("vocabulario");
 const parrafo = buscar<HTMLButtonElement>("parrafo");
 const tipo = buscar<HTMLSelectElement>("tipo");
 const campoTipo = buscar("campo-tipo");
+const cambiarImagen = buscar<HTMLButtonElement>("mesa-cambiar-imagen");
+const imagenOriginal = buscar<HTMLButtonElement>("mesa-imagen-original");
+const editarParrafo = buscar<HTMLButtonElement>("editar-parrafo");
+const contador = buscar("dudas");
 const cuenta = buscar("cuenta");
+const cuantasResueltas = buscar("resueltas");
+const avance = buscar<HTMLProgressElement>("avance-dudas");
 const anterior = buscar<HTMLButtonElement>("anterior");
 const siguiente = buscar<HTMLButtonElement>("siguiente");
 const deshacer = buscar<HTMLButtonElement>("deshacer");
@@ -46,17 +53,17 @@ export function empezar() {
   cerrar();
   texto.vaciar();
   paginas.vaciar();
-  contar();
+  contador.hidden = true;
 }
 
 export function actualizar(aviso: Extract<Aviso, { evento: "texto" }>) {
-  ultimoCambio = texto.cambiar(aviso.cambios);
+  ultimoCambio = texto.cambiar(aviso.cambios, aviso.pedido);
   version = aviso.version;
   deshacer.disabled = !aviso.deshacer;
   rehacer.disabled = !aviso.rehacer;
   // El párrafo de la palabra elegida pudo volver a dibujarse.
   if (elegida !== null && texto.palabra(elegida)) texto.resaltar(elegida);
-  contar();
+  contar(aviso.dudas, aviso.resueltas);
   esperas = esperas.filter((espera) => {
     if (espera.version > version) return true;
     espera.listo();
@@ -65,12 +72,30 @@ export function actualizar(aviso: Extract<Aviso, { evento: "texto" }>) {
   for (const hacer of alCambiar) hacer();
 }
 
-/** Hace la corrección y espera a verla en pantalla. Devuelve si se pudo. */
-export function revisar(accion: Accion): Promise<boolean> {
+/** Guarda lo que se esté escribiendo, hace la corrección y espera a verla. Devuelve si se pudo. */
+export async function revisar(accion: Accion): Promise<boolean> {
+  await editor.guardar();
+  return mandar(() => accion);
+}
+
+/**
+ * Hace una corrección cuando terminen las anteriores y espera a verla en pantalla. La arma hasta
+ * entonces, y no manda nada si es `null`.
+ */
+export const mandar = (armar: () => Accion | null) =>
+  enTurno(async () => {
+    const accion = armar();
+    return accion && invoke<number>("revisar", { accion, version });
+  });
+
+export const reemplazarImagen = (id: number, ruta: string) =>
+  enTurno(() => invoke<number>("reemplazar_imagen", { id, ruta }));
+
+function enTurno(pedir: () => Promise<number | null>): Promise<boolean> {
   const hacer = async () => {
     try {
-      const nueva = await invoke<number>("revisar", { accion, version });
-      if (nueva > version) {
+      const nueva = await pedir();
+      if (nueva !== null && nueva > version) {
         await new Promise<void>((listo) => esperas.push({ version: nueva, listo }));
       }
       return true;
@@ -85,6 +110,12 @@ export function revisar(accion: Accion): Promise<boolean> {
 }
 
 export async function elegir(id: number) {
+  // Al editar, el cursor hace las veces de la mesa.
+  if (editor.editando()) {
+    await editor.guardar();
+    senalar(id);
+    return texto.ponerCursorEn(id);
+  }
   const palabra = texto.palabra(id);
   if (!palabra) return;
   elegida = id;
@@ -105,6 +136,9 @@ export async function elegir(id: number) {
   sugerencias.replaceChildren();
   ponerMotivo(palabra);
   for (const boton of [enTodas, signos, vocabulario, parrafo]) boton.hidden = true;
+  cambiarImagen.hidden = recorte === "";
+  imagenOriginal.hidden = !texto.parrafoCon(id)?.reemplazada;
+  editarParrafo.hidden = recorte !== "";
   mesa.hidden = false;
   // Al abrirse, la mesa puede tapar la palabra.
   texto.resaltar(id);
@@ -119,7 +153,7 @@ export async function elegir(id: number) {
 }
 
 /** Recuerda el lugar para volver a él al abrir el libro otra vez. */
-function recordar(id: number) {
+export function recordar(id: number) {
   clearTimeout(recuerdo);
   recuerdo = setTimeout(() => {
     // El libro pudo cerrarse mientras tanto. No recordar el lugar no estropea nada.
@@ -218,7 +252,8 @@ async function seguirDespuesDe(accion: Accion) {
   if (elegida === null) return;
   const lista = texto.todas();
   const aqui = lista.findIndex((p) => p.id === elegida);
-  const despues = lista.slice(aqui + 1).map((p) => p.id);
+  // Al llegar al final vuelve a empezar, por si quedó alguna antes.
+  const despues = [...lista.slice(aqui + 1), ...lista.slice(0, aqui)].map((p) => p.id);
   if (!(await revisar(accion))) return;
   // La corrección pudo resolver también las siguientes.
   const proxima = despues.find((id) => texto.palabra(id)?.duda);
@@ -240,9 +275,10 @@ async function volverAtras(accion: "deshacer" | "rehacer") {
   if (ultimoCambio !== null) await elegir(ultimoCambio);
 }
 
-export const irALaPrimeraDuda = () => {
+export const irALaPrimeraDuda = async () => {
+  await editor.editar(false);
   const primera = texto.dudas()[0];
-  if (primera) void elegir(primera.id);
+  if (primera) await elegir(primera.id);
 };
 
 function saltar(sentido: 1 | -1) {
@@ -256,13 +292,15 @@ function saltar(sentido: 1 | -1) {
   if (destino) void elegir(destino.id);
 }
 
-function contar() {
-  const cuantas = texto.dudas().length;
-  cuenta.textContent =
-    cuantas === 0 ? "Sin dudas" : cuantas === 1 ? "1 duda" : `${cuantas} dudas`;
+function contar(faltan: number, resueltas: number) {
   // Sin texto todavía no se sabe si hay dudas.
-  if (texto.todas().length === 0) cuenta.textContent = "";
-  anterior.disabled = siguiente.disabled = cuantas === 0;
+  contador.hidden = texto.todas().length === 0;
+  cuenta.textContent =
+    faltan === 0 ? "Sin dudas pendientes" : faltan === 1 ? "1 duda por resolver" : `${faltan} dudas por resolver`;
+  cuantasResueltas.textContent = resueltas === 1 ? "1 resuelta" : `${resueltas} resueltas`;
+  avance.max = Math.max(1, faltan + resueltas);
+  avance.value = faltan === 0 ? avance.max : resueltas;
+  anterior.disabled = siguiente.disabled = faltan === 0;
 }
 
 mesa.addEventListener("submit", (evento) => {
@@ -305,11 +343,28 @@ tipo.addEventListener("change", async () => {
   const id = elegida;
   if (id === null) return;
   // Sin volver a elegir la palabra: el teclado se queda en la lista, por si se quiere otra opción.
-  await revisar({ accion: "cambiar_tipo", id, tipo: tipo.value as TipoDeParrafo });
+  await revisar({ accion: "cambiar_tipo", ids: [id], tipo: tipo.value as TipoDeParrafo });
   if (elegida === id) tipo.value = texto.tipoDe(id) ?? "texto";
 });
 buscar("quitar").addEventListener("click", () => {
   if (elegida !== null) void seguirDespuesDe({ accion: "escribir", id: elegida, texto: "" });
+});
+cambiarImagen.addEventListener("click", async () => {
+  const id = elegida;
+  if (id === null) return;
+  await editor.reemplazarImagen(id);
+  if (elegida === id) await elegir(id);
+});
+imagenOriginal.addEventListener("click", () => {
+  if (elegida !== null) {
+    void quedarseDespuesDe({ accion: "poner_imagen", id: elegida, archivo: null });
+  }
+});
+editarParrafo.addEventListener("click", async () => {
+  const id = elegida;
+  if (id === null) return;
+  await editor.editar(true);
+  texto.ponerCursorEn(id);
 });
 buscar("cerrar-mesa").addEventListener("click", cerrar);
 anterior.addEventListener("click", () => saltar(-1));
@@ -318,12 +373,15 @@ deshacer.addEventListener("click", () => void volverAtras("deshacer"));
 rehacer.addEventListener("click", () => void volverAtras("rehacer"));
 
 /** Mientras se escribe en un campo, deshacer es deshacer lo escrito. */
-function pedirDeshacer(accion: "deshacer" | "rehacer") {
+export function pedirDeshacer(accion: "deshacer" | "rehacer") {
   const activo = document.activeElement;
   const escribiendo =
     activo instanceof HTMLInputElement && (activo === campo ? !sinCambios() : activo.value !== "");
   if (escribiendo) document.execCommand(accion === "deshacer" ? "undo" : "redo");
-  else if (!(accion === "deshacer" ? deshacer : rehacer).disabled) void volverAtras(accion);
+  // Lo que se acaba de escribir en el editor puede no estar guardado todavía.
+  else void editor.guardar().then(() => {
+    if (!(accion === "deshacer" ? deshacer : rehacer).disabled) void volverAtras(accion);
+  });
 }
 
 // En macOS las teclas de deshacer llegan por el menú.

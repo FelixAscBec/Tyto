@@ -14,6 +14,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tyto_nucleo::biblioteca::{Ficha, IdLibro};
 use tyto_nucleo::busqueda::Consulta;
+use tyto_nucleo::formato::AjustesDeExportar;
 use tyto_nucleo::original::{abrir_foto, es_foto, es_pdf, ordenar_por_nombre};
 use tyto_nucleo::parrafos::IdPalabra;
 use tyto_nucleo::revision::{Accion, Detalle};
@@ -278,6 +279,18 @@ pub fn revisar(estado: State<'_, Estado>, accion: Accion, version: u64) -> Respu
         .map_err(explicar)
 }
 
+/// Copia la imagen elegida y la pone en lugar de la de la foto.
+#[tauri::command(async)]
+pub fn reemplazar_imagen(
+    estado: State<'_, Estado>,
+    id: IdPalabra,
+    ruta: PathBuf,
+) -> Respuesta<u64> {
+    estado
+        .con_el_libro(|libro| libro.reemplazar_imagen(id, &ruta))
+        .map_err(explicar)
+}
+
 #[tauri::command(async)]
 pub fn detalle(estado: State<'_, Estado>, id: IdPalabra) -> Respuesta<Option<Detalle>> {
     estado
@@ -304,7 +317,7 @@ pub enum Formato {
 #[tauri::command(async)]
 pub fn resumen(estado: State<'_, Estado>, cubierta: Option<bool>) -> Respuesta<Resumen> {
     estado
-        .con_el_libro(|libro| Ok(libro.resumen(cubierta)))
+        .con_el_libro(|libro| libro.resumen(cubierta))
         .map_err(explicar)
 }
 
@@ -315,10 +328,11 @@ pub fn exportar(
     ruta: PathBuf,
     formato: Formato,
     cubierta: bool,
+    ajustes: AjustesDeExportar,
 ) -> Respuesta<PathBuf> {
     let exportar = || {
         // Componer tarda: el libro queda libre mientras tanto para seguir leyendo y corrigiendo.
-        let edicion = estado.con_el_libro(|libro| libro.edicion(cubierta))?;
+        let edicion = estado.con_el_libro(|libro| libro.edicion(cubierta, ajustes))?;
         let (datos, extension) = match formato {
             Formato::Epub => {
                 let mut destino = Cursor::new(Vec::new());

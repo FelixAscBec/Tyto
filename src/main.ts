@@ -4,6 +4,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import "./acerca";
 import * as biblioteca from "./biblioteca";
 import * as busqueda from "./busqueda";
+import * as editor from "./editor";
 import * as exportacion from "./exportacion";
 import { buscar, crear } from "./dom";
 import * as orden from "./orden";
@@ -42,6 +43,7 @@ function mostrar(vista: "biblioteca" | "lectura" | "orden") {
 }
 
 async function irALaBiblioteca() {
+  await editor.guardar();
   await biblioteca.actualizar();
   mostrar("biblioteca");
 }
@@ -53,6 +55,7 @@ async function abrirLibro(id: number) {
     mostrar("lectura");
     return;
   }
+  await editor.editar(false);
   abierto = id;
   const este = ++turno;
   biblioteca.nadieLee();
@@ -191,6 +194,7 @@ agregarPaginas.addEventListener("click", async () => {
 
 exportar.addEventListener("click", async () => {
   if (!ficha) return;
+  await editor.guardar();
   const datos = await exportacion.abrir(ficha);
   // El título y el autor se pudieron cambiar ahí.
   if (ficha) ponerAvance({ ...ficha, ...datos }, leyendo);

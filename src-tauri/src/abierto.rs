@@ -2,6 +2,7 @@
 //!
 //! Cada cambio se guarda en la biblioteca antes de mostrarse.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -13,11 +14,15 @@ use tyto_nucleo::biblioteca::{Biblioteca, Ficha, IdLibro};
 use tyto_nucleo::busqueda::{Coincidencia, Consulta, buscar};
 use tyto_nucleo::disposicion::Tipo;
 use tyto_nucleo::dudas::Diccionario;
-use tyto_nucleo::edicion::{self, Capitulo, Edicion, Pieza, Portada};
+use tyto_nucleo::edicion::{self, Archivo, Capitulo, Edicion, Pieza, Portada};
+use tyto_nucleo::formato::{AjustesDeExportar, Enfasis, Estilo};
 use tyto_nucleo::libro::{Libro, PaginaLeida};
 use tyto_nucleo::ocr::Caja;
+use tyto_nucleo::original::abrir_foto;
 use tyto_nucleo::parrafos::{IdPalabra, Lugar};
-use tyto_nucleo::revision::{Accion, Detalle, Duda, ParrafoRevisado, Revision, cambios};
+use tyto_nucleo::revision::{
+    Accion, Detalle, Duda, ParrafoRevisado, Revision, cambios, contar_dudas,
+};
 
 use crate::estado::abrir;
 use crate::fotos;
@@ -39,6 +44,11 @@ pub enum Aviso {
         cambios: Vec<CambioEnPantalla>,
         deshacer: bool,
         rehacer: bool,
+        /// Dudas por resolver, y cuántas se resolvieron ya.
+        dudas: usize,
+        resueltas: usize,
+        /// Si es la respuesta a lo que pidió la ventana, y no una página que se acaba de leer.
+        pedido: bool,
     },
     PaginaFallida {
         pagina: usize,
@@ -74,16 +84,21 @@ pub struct CambioEnPantalla {
 
 #[derive(Clone, Serialize)]
 struct ParrafoEnPantalla {
+    id: IdPalabra,
     tipo: Tipo,
+    estilo: Estilo,
     palabras: Vec<PalabraEnPantalla>,
-    /// Recorte de la foto, si es una imagen, una tabla o una fórmula.
+    /// Lo que se ve, si es una imagen, una tabla o una fórmula.
     recorte: Option<PathBuf>,
+    /// Si no es la imagen de la foto, sino otra que se puso en su lugar.
+    reemplazada: bool,
 }
 
 #[derive(Clone, Serialize)]
 struct PalabraEnPantalla {
     id: IdPalabra,
     texto: String,
+    enfasis: Enfasis,
     lugares: Vec<LugarEnPantalla>,
     duda: Option<Duda>,
 }
@@ -112,6 +127,8 @@ pub struct Resumen {
     notas_sueltas: usize,
     /// Si la portada es la foto de la primera página.
     cubierta: bool,
+    /// Lo que se eligió la última vez que se exportó.
+    ajustes: AjustesDeExportar,
 }
 
 pub struct LibroAbierto {
@@ -123,12 +140,16 @@ pub struct LibroAbierto {
     avisos: Channel<Aviso>,
     /// Donde están las fotos de las hojas y los recortes.
     carpeta: PathBuf,
+    /// Donde están las imágenes que se pusieron en lugar de las de la foto.
+    imagenes: PathBuf,
     libro: Libro,
     revision: Revision,
     /// Lo que la ventana tiene en pantalla.
     vista: Vec<ParrafoRevisado>,
     /// Ancho y alto de cada hoja.
     hojas: Vec<(f32, f32)>,
+    /// Cuántas dudas dejó el OCR, antes de que alguien corrigiera algo.
+    dudas_del_ocr: usize,
     /// Aumenta con cada cambio del texto.
     version: u64,
 }
@@ -141,11 +162,12 @@ impl LibroAbierto {
         diccionario: Arc<Diccionario>,
         avisos: Channel<Aviso>,
     ) -> Result<Self> {
-        let (guardado, ficha, carpeta) = {
+        let (guardado, ficha, carpeta, imagenes) = {
             let biblioteca = abrir(&biblioteca);
             let guardado = biblioteca.retomar(id)?;
             let carpeta = biblioteca.carpeta_de(id).join("hojas");
-            (guardado, biblioteca.ficha(id)?, carpeta)
+            let imagenes = biblioteca.carpeta_de_imagenes(id);
+            (guardado, biblioteca.ficha(id)?, carpeta, imagenes)
         };
         let mut abierto = Self {
             id,
@@ -154,10 +176,12 @@ impl LibroAbierto {
             diccionario,
             avisos,
             carpeta,
+            imagenes,
             libro: Libro::default(),
             revision: guardado.revision,
             vista: Vec::new(),
             hojas: Vec::new(),
+            dudas_del_ocr: 0,
             version: 0,
         };
         let mut fallidas = guardado.fallidas.into_iter().peekable();
@@ -175,7 +199,8 @@ impl LibroAbierto {
                 .avisos
                 .send(Aviso::PaginaFallida { pagina, mensaje })?;
         }
-        abierto.mostrar()?;
+        abierto.contar_dudas_del_ocr();
+        abierto.mostrar(false)?;
         abierto.avisos.send(Aviso::Retomado {
             ficha,
             lugar: guardado.lugar,
@@ -198,8 +223,9 @@ impl LibroAbierto {
         for (i, (_, leida)) in leidas.into_iter().enumerate() {
             self.poner_hoja(pagina, self.foto_de_la_hoja(desde + i), leida)?;
         }
-        self.mostrar()?;
-        abrir(&self.biblioteca).guardar_dudas(self.id, self.dudas())
+        self.contar_dudas_del_ocr();
+        self.mostrar(false)?;
+        abrir(&self.biblioteca).guardar_dudas(self.id, contar_dudas(&self.vista))
     }
 
     pub fn agregar_fallo(&mut self, pagina: usize, mensaje: String) -> Result<()> {
@@ -230,11 +256,26 @@ impl LibroAbierto {
             bail!("El texto cambió mientras buscabas. Revisa otra vez los resultados.");
         }
         let cambios = self.revision.aplicar(accion, &self.vista);
-        self.mostrar()?;
+        self.mostrar(true)?;
         abrir(&self.biblioteca)
-            .guardar_revision(self.id, &cambios, self.dudas())
+            .guardar_revision(self.id, &cambios, contar_dudas(&self.vista))
             .context("La corrección se ve en pantalla, pero no se pudo guardar")?;
         Ok(self.version)
+    }
+
+    /// Pone otra imagen en lugar de la de la foto. La elegida se copia: la original no se toca.
+    pub fn reemplazar_imagen(&mut self, id: IdPalabra, ruta: &Path) -> Result<u64> {
+        let foto = abrir_foto(ruta)?;
+        fs::create_dir_all(&self.imagenes).context("No se pudo crear la carpeta de imágenes")?;
+        // Un nombre nuevo cada vez: la anterior hace falta si se deshace el cambio.
+        let archivo = (1..)
+            .map(|n| format!("{}-{n}.jpg", id.numero()))
+            .find(|archivo| !self.imagenes.join(archivo).exists())
+            .context("No se pudo guardar la imagen")?;
+        let foto = fotos::reducir(&foto, fotos::ALTO_DE_IMAGEN);
+        fotos::guardar(&foto, &self.imagenes.join(&archivo))?;
+        let archivo = Some(archivo);
+        self.revisar(Accion::PonerImagen { id, archivo }, self.version)
     }
 
     pub fn detalle(&self, id: IdPalabra) -> Option<Detalle> {
@@ -262,16 +303,14 @@ impl LibroAbierto {
         });
     }
 
-    fn dudas(&self) -> usize {
-        self.vista
-            .iter()
-            .flat_map(|p| &p.palabras)
-            .filter(|p| p.duda.is_some())
-            .count()
+    /// Solo cambia al llegar una página.
+    fn contar_dudas_del_ocr(&mut self) {
+        let sin_corregir = Revision::default().ver(self.libro.parrafos(), &self.diccionario);
+        self.dudas_del_ocr = contar_dudas(&sin_corregir);
     }
 
     /// Le manda a la ventana lo que cambió desde la última vez.
-    fn mostrar(&mut self) -> Result<()> {
+    fn mostrar(&mut self, pedido: bool) -> Result<()> {
         let ahora = self.revision.ver(self.libro.parrafos(), &self.diccionario);
         let cambios = cambios(&self.vista, &ahora)
             .into_iter()
@@ -282,30 +321,38 @@ impl LibroAbierto {
             })
             .collect();
         self.version += 1;
+        let dudas = contar_dudas(&ahora);
         self.avisos.send(Aviso::Texto {
             version: self.version,
             cambios,
             deshacer: self.revision.se_puede_deshacer(),
             rehacer: self.revision.se_puede_rehacer(),
+            dudas,
+            // Al cortar un párrafo puede aparecer alguna que no estaba.
+            resueltas: self.dudas_del_ocr.saturating_sub(dudas),
+            pedido,
         })?;
         self.vista = ahora;
         Ok(())
     }
 
     fn en_pantalla(&self, parrafo: &ParrafoRevisado) -> ParrafoEnPantalla {
-        let Lugar { pagina, caja } = parrafo.lugar;
         ParrafoEnPantalla {
+            id: parrafo.id,
             tipo: parrafo.tipo,
+            estilo: parrafo.estilo,
             recorte: parrafo
                 .tipo
                 .es_recorte()
-                .then(|| archivo_del_recorte(pagina, &caja, &self.carpeta)),
+                .then(|| self.archivo_de_la_imagen(parrafo)),
+            reemplazada: parrafo.imagen.is_some(),
             palabras: parrafo
                 .palabras
                 .iter()
                 .map(|p| PalabraEnPantalla {
                     id: p.id,
                     texto: p.texto.clone(),
+                    enfasis: p.enfasis,
                     lugares: p.lugares.iter().filter_map(|l| self.fraccion(l)).collect(),
                     duda: p.duda.clone(),
                 })
@@ -327,6 +374,14 @@ impl LibroAbierto {
         })
     }
 
+    fn archivo_de_la_imagen(&self, parrafo: &ParrafoRevisado) -> PathBuf {
+        let Lugar { pagina, caja } = parrafo.lugar;
+        match &parrafo.imagen {
+            Some(archivo) => self.imagenes.join(archivo),
+            None => archivo_del_recorte(pagina, &caja, &self.carpeta),
+        }
+    }
+
     fn foto_de_la_hoja(&self, hoja: usize) -> PathBuf {
         abrir(&self.biblioteca).foto_de_la_hoja(self.id, hoja)
     }
@@ -339,11 +394,11 @@ impl LibroAbierto {
     }
 
     /// Lo que conviene saber antes de exportar. Sin `cubierta`, decide Tyto si la foto sirve.
-    pub fn resumen(&self, cubierta: Option<bool>) -> Resumen {
+    pub fn resumen(&self, cubierta: Option<bool>) -> Result<Resumen> {
         let cubierta = cubierta.unwrap_or_else(|| edicion::parece_portada(&self.vista));
         let (capitulos, _) = self.capitulos(&self.portada(cubierta));
         let piezas = capitulos.iter().flat_map(|c| &c.piezas);
-        Resumen {
+        Ok(Resumen {
             notas_sueltas: piezas
                 .filter(|p| matches!(p, Pieza::NotaSuelta { .. }))
                 .count(),
@@ -352,13 +407,16 @@ impl LibroAbierto {
                 .map(|c| c.nombre)
                 .filter(|nombre| !nombre.is_empty())
                 .collect(),
-            dudas: self.dudas(),
+            dudas: contar_dudas(&self.vista),
             cubierta,
-        }
+            ajustes: abrir(&self.biblioteca).ajustes_de_exportar(self.id)?,
+        })
     }
 
     /// El libro final, como está ahora mismo. Con `cubierta`, la portada es la primera foto.
-    pub fn edicion(&self, cubierta: bool) -> Result<Edicion> {
+    ///
+    /// Los ajustes quedan guardados para la próxima vez.
+    pub fn edicion(&self, cubierta: bool, ajustes: AjustesDeExportar) -> Result<Edicion> {
         if self.vista.is_empty() {
             bail!("Todavía no hay ninguna página leída");
         }
@@ -366,6 +424,11 @@ impl LibroAbierto {
         let (capitulos, imagenes) = self.capitulos(&portada);
         let biblioteca = abrir(&self.biblioteca);
         let ficha = biblioteca.ficha(self.id)?;
+        let ajustes = AjustesDeExportar {
+            margenes: ajustes.margenes.dentro_de_lo_posible(),
+            ..ajustes
+        };
+        biblioteca.guardar_ajustes_de_exportar(self.id, &ajustes)?;
         Ok(Edicion {
             titulo: ficha.titulo,
             autor: ficha.autor,
@@ -373,6 +436,7 @@ impl LibroAbierto {
             portada,
             capitulos,
             imagenes,
+            ajustes,
         })
     }
 
@@ -390,7 +454,17 @@ impl LibroAbierto {
             &self.vista,
             portada,
             |hoja| self.hojas.get(hoja).map_or(1.0, |(ancho, _)| *ancho),
-            |lugar| archivo_del_recorte(lugar.pagina, &lugar.caja, &self.carpeta),
+            |parrafo| {
+                let ruta = self.archivo_de_la_imagen(parrafo);
+                let medidas = match parrafo.imagen {
+                    Some(_) => image::image_dimensions(&ruta).ok(),
+                    None => None,
+                };
+                Archivo {
+                    ruta,
+                    proporcion: medidas.map(|(ancho, alto)| alto as f32 / ancho as f32),
+                }
+            },
         )
     }
 }

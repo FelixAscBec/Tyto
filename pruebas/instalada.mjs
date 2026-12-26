@@ -74,6 +74,12 @@ async function abrirEnWindows() {
       return result.value;
     },
     capturar: async () => (await orden("Page.captureScreenshot", { format: "png" })).data,
+    escribir: (text) => orden("Input.insertText", { text }),
+    async pulsarEnter() {
+      const tecla = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 };
+      await orden("Input.dispatchKeyEvent", { type: "keyDown", text: "\r", ...tecla });
+      await orden("Input.dispatchKeyEvent", { type: "keyUp", ...tecla });
+    },
     async cerrar() {
       canal.close();
       app.kill();
@@ -103,6 +109,19 @@ async function abrirEnLinux() {
   });
   const sesion = `/session/${sessionId}`;
   await enviar(`${sesion}/timeouts`, { script: 120_000 });
+  const teclear = (texto) =>
+    enviar(`${sesion}/actions`, {
+      actions: [
+        {
+          type: "key",
+          id: "teclado",
+          actions: [...texto].flatMap((value) => [
+            { type: "keyDown", value },
+            { type: "keyUp", value },
+          ]),
+        },
+      ],
+    });
   return {
     async evaluar(codigo) {
       const { bien, mal } = await enviar(`${sesion}/execute/async`, {
@@ -114,6 +133,9 @@ async function abrirEnLinux() {
       return bien;
     },
     capturar: async () => (await pedir(`${sesion}/screenshot`)).value,
+    escribir: teclear,
+    // Así nombra WebDriver la tecla Enter.
+    pulsarEnter: () => teclear("\uE007"),
     async cerrar() {
       await pedir(sesion, { method: "DELETE" }).catch(() => {});
       manejador.kill();
@@ -187,13 +209,52 @@ try {
   await insistir("quitar la duda revisada", 10, async () => (await cuenta()) < dudas);
   comprobar(true, `Revisa una duda: había ${dudas} y quedan ${await cuenta()}`);
 
+  // El editor, con el teclado: un párrafo nuevo detrás del segundo, que luego será un título.
+  await pulsar("modo-editar");
+  const parrafos = () =>
+    evaluar(`return [...document.getElementById("texto").children].map((e) => [e.localName, e.textContent])`);
+  const antes = await parrafos();
+  await evaluar(`const texto = document.getElementById("texto");
+    texto.focus();
+    getSelection().selectAllChildren(texto.children[1]);
+    getSelection().collapseToEnd()`);
+  await ventana.pulsarEnter();
+  await ventana.escribir("Escrito en el editor");
+  await insistir("guardar lo que se escribe", 20, () =>
+    evaluar(`return document.getElementById("texto").children[2]?.querySelectorAll("[data-id]").length === 4`),
+  );
+  const despues = await parrafos();
+  comprobar(
+    despues.length === antes.length + 1 &&
+      despues[1][1] === antes[1][1] &&
+      despues[2][1] === "Escrito en el editor",
+    "Escribe un párrafo nuevo en el editor",
+  );
+  await evaluar(`const tipo = document.getElementById("formato-tipo");
+    tipo.value = "subtitulo";
+    tipo.dispatchEvent(new Event("change", { bubbles: true }))`);
+  await insistir("cambiar el párrafo a título", 20, async () => (await parrafos())[2][0] === "h3");
+  comprobar(true, "Lo cambia a un título de nivel 2");
+  await capturar("4-editor");
+  await pulsar("deshacer");
+  await insistir("deshacer el título", 20, async () => (await parrafos())[2][0] === "p");
+  comprobar(true, "Deshace en el editor");
+  await pulsar("modo-revisar");
+
+  const ajustes = {
+    notas_al_final: true,
+    margenes: { interior: 25, exterior: 15, superior: 20, inferior: 20 },
+  };
   for (const [formato, firma] of [["epub", "PK"], ["pdf", "%PDF"]]) {
-    const ruta = await app("exportar", { ruta: join(carpeta, "muestra"), formato, cubierta: false });
+    const ruta = await app("exportar", { ruta: join(carpeta, "muestra"), formato, cubierta: false, ajustes });
     comprobar(readFileSync(ruta).subarray(0, firma.length).toString() === firma, `Exporta en ${formato}`);
   }
   await pulsar("exportar");
   await insistir("abrir la ventana de exportar", 20, () => evaluar(`return ${aLaVista("exportacion")}`));
-  await capturar("4-exportar");
+  await evaluar(`document.querySelector('[name="formato"][value="pdf"]').click()`);
+  const interior = await evaluar(`return document.querySelector('[name="interior"]').value`);
+  comprobar(interior === "25", "Recuerda los márgenes de la última vez");
+  await capturar("5-exportar");
 } catch (error) {
   await capturar("fallo").catch(() => {});
   console.error(error);

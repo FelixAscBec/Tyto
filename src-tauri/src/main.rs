@@ -49,6 +49,7 @@ fn main() {
             ordenes::seguir_leyendo,
             ordenes::agregar_fotos,
             ordenes::revisar,
+            ordenes::reemplazar_imagen,
             ordenes::detalle,
             ordenes::buscar,
             ordenes::recordar_lugar,

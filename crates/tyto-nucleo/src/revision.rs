@@ -1,0 +1,719 @@
+//! Las correcciones de quien revisa, aparte de lo que leyó el OCR.
+//!
+//! Cada corrección va ligada al número de su palabra. Así se puede corregir mientras siguen
+//! llegando páginas, deshacer siempre y volver a ver lo que decía el OCR.
+
+use std::collections::{HashMap, HashSet};
+use std::mem;
+
+use serde::{Deserialize, Serialize};
+
+use crate::busqueda::{Consulta, con_las_mayusculas_de, reemplazar};
+use crate::disposicion::Tipo;
+use crate::dudas::{Diccionario, LETRA_DUDOSA, LETRA_OMITIDA, SEGURA, sin_puntuacion};
+use crate::parrafos::{IdPalabra, Lugar, PalabraDelLibro, Parrafo};
+use crate::signos::{Propuesta, Signo, proponer};
+use crate::sugerencias::sugerir;
+
+/// Una palabra desconocida que se repite tantas veces suele ser un nombre propio.
+const REPETICIONES_DE_UN_NOMBRE: usize = 3;
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ParrafoRevisado {
+    pub tipo: Tipo,
+    pub lugar: Lugar,
+    pub palabras: Vec<PalabraRevisada>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PalabraRevisada {
+    pub id: IdPalabra,
+    pub texto: String,
+    pub lugares: Vec<Lugar>,
+    pub duda: Option<Duda>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "clase", rename_all = "snake_case")]
+pub enum Duda {
+    /// No está en el diccionario ni en el vocabulario del libro.
+    Desconocida,
+    /// Se leyó, pero estas letras no son seguras.
+    Letras { letras: Vec<usize> },
+    /// Parece faltar un signo que el OCR confunde.
+    Signo(Propuesta),
+}
+
+impl ParrafoRevisado {
+    pub fn texto(&self) -> String {
+        let textos: Vec<&str> = self.palabras.iter().map(|p| p.texto.as_str()).collect();
+        textos.join(" ")
+    }
+}
+
+/// Lo que se puede hacer con el texto.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "accion", rename_all = "snake_case")]
+pub enum Accion {
+    /// Cambia una palabra. Vacía la quita, y con espacios agrega palabras.
+    Escribir {
+        id: IdPalabra,
+        texto: String,
+    },
+    /// Cambia esta palabra y todas las iguales.
+    EscribirEnTodas {
+        id: IdPalabra,
+        texto: String,
+    },
+    /// Está bien como está.
+    Aceptar {
+        id: IdPalabra,
+    },
+    /// Es una palabra de este libro: deja de marcarse en todas partes.
+    AgregarAlVocabulario {
+        id: IdPalabra,
+    },
+    /// Acepta todas las propuestas del mismo signo.
+    AceptarSignos {
+        signo: Signo,
+    },
+    SepararParrafo {
+        id: IdPalabra,
+    },
+    UnirParrafo {
+        id: IdPalabra,
+    },
+    Reemplazar {
+        consulta: Consulta,
+        elegidas: Vec<usize>,
+    },
+    Deshacer,
+    Rehacer,
+}
+
+/// Lo que hace falta para decidir sobre una palabra.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Detalle {
+    /// Lo que leyó el OCR, si ya se cambió.
+    pub original: Option<String>,
+    pub sugerencias: Vec<String>,
+    /// Cuántas palabras iguales hay, contando esta.
+    pub iguales: usize,
+    /// Cuántas propuestas del mismo signo hay, contando esta.
+    pub signos_iguales: usize,
+    pub empieza_parrafo: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+struct Correccion {
+    texto: Option<String>,
+    revisada: bool,
+    /// Si empieza párrafo, cuando no es lo que decidió Tyto.
+    empieza_parrafo: Option<bool>,
+}
+
+/// Un cambio que se puede deshacer: guarda cómo estaba lo que tocó.
+#[derive(Debug, Default)]
+struct Paso {
+    palabras: Vec<(IdPalabra, Option<Correccion>)>,
+    vocabulario: Vec<(String, bool)>,
+}
+
+#[derive(Debug, Default)]
+pub struct Revision {
+    correcciones: HashMap<IdPalabra, Correccion>,
+    /// En minúsculas y sin puntuación.
+    vocabulario: HashSet<String>,
+    hechos: Vec<Paso>,
+    deshechos: Vec<Paso>,
+}
+
+impl Revision {
+    pub fn se_puede_deshacer(&self) -> bool {
+        !self.hechos.is_empty()
+    }
+
+    pub fn se_puede_rehacer(&self) -> bool {
+        !self.deshechos.is_empty()
+    }
+
+    /// El libro con las correcciones puestas y las dudas marcadas.
+    pub fn ver(&self, parrafos: &[Parrafo], diccionario: &Diccionario) -> Vec<ParrafoRevisado> {
+        let armados = self.armar(parrafos);
+        let conocida =
+            |texto: &str| diccionario.reconoce(texto) || self.vocabulario.contains(&clave(texto));
+        let mut veces: HashMap<String, usize> = HashMap::new();
+        for (_, texto) in armados.iter().flat_map(|p| &p.palabras) {
+            if !conocida(texto) {
+                *veces.entry(clave(texto)).or_default() += 1;
+            }
+        }
+        let es_nombre = |palabra: &PalabraDelLibro, texto: &str| {
+            veces.get(&clave(texto)) >= Some(&REPETICIONES_DE_UN_NOMBRE)
+                && palabra.letras.iter().all(|l| l.confianza >= SEGURA)
+        };
+        armados
+            .iter()
+            .map(|armado| {
+                let textos: Vec<&str> = armado.palabras.iter().map(|(_, t)| t.as_str()).collect();
+                let palabras = armado
+                    .palabras
+                    .iter()
+                    .zip(proponer(&textos))
+                    .map(|((palabra, texto), propuesta)| {
+                        let correccion = self.correcciones.get(&palabra.id);
+                        let duda = if correccion.is_some_and(|c| c.revisada) {
+                            None
+                        } else {
+                            // Con el signo puesto, «iMamá!» ya es una palabra conocida.
+                            let corregida = propuesta.as_ref().map_or(texto, |p| &p.texto);
+                            if !conocida(corregida) && !es_nombre(palabra, texto) {
+                                Some(Duda::Desconocida)
+                            } else if let Some(propuesta) = propuesta {
+                                Some(Duda::Signo(propuesta))
+                            } else {
+                                letras_dudosas(palabra)
+                            }
+                        };
+                        PalabraRevisada {
+                            id: palabra.id,
+                            texto: texto.clone(),
+                            lugares: palabra.lugares.clone(),
+                            duda,
+                        }
+                    })
+                    .collect();
+                ParrafoRevisado {
+                    tipo: armado.tipo,
+                    lugar: armado.lugar,
+                    palabras,
+                }
+            })
+            .collect()
+    }
+
+    /// Pone los textos corregidos y mueve los cortes de párrafo.
+    fn armar<'a>(&self, parrafos: &'a [Parrafo]) -> Vec<Armado<'a>> {
+        let mut armados: Vec<Armado> = Vec::new();
+        for parrafo in parrafos {
+            let vacio = || Armado {
+                tipo: parrafo.tipo,
+                lugar: parrafo.lugar,
+                palabras: Vec::new(),
+            };
+            let mut actual = vacio();
+            // Al unir, lo que sigue va al final de un párrafo que ya se guardó.
+            let mut unido: Option<usize> = None;
+            for (i, palabra) in parrafo.palabras.iter().enumerate() {
+                let correccion = self.correcciones.get(&palabra.id);
+                match correccion.and_then(|c| c.empieza_parrafo) {
+                    Some(true) if i > 0 => {
+                        armados.extend(
+                            (!actual.palabras.is_empty())
+                                .then(|| mem::replace(&mut actual, vacio())),
+                        );
+                        if let Some(lugar) = palabra.lugares.first() {
+                            actual.lugar = *lugar;
+                        }
+                        unido = None;
+                    }
+                    Some(false) if i == 0 => {
+                        unido = armados.iter().rposition(|a| a.tipo == parrafo.tipo);
+                    }
+                    _ => {}
+                }
+                let texto = match correccion.and_then(|c| c.texto.as_ref()) {
+                    Some(corregido) if corregido.is_empty() => continue,
+                    Some(corregido) => corregido.clone(),
+                    None => palabra.texto.clone(),
+                };
+                match unido {
+                    Some(k) => armados[k].palabras.push((palabra, texto)),
+                    None => actual.palabras.push((palabra, texto)),
+                }
+            }
+            // Un párrafo sin palabras desaparece, salvo que sea una imagen.
+            if parrafo.palabras.is_empty() || !actual.palabras.is_empty() {
+                armados.push(actual);
+            }
+        }
+        armados
+    }
+
+    /// Hace el cambio. `vista` es el libro como lo devolvió [`Revision::ver`].
+    pub fn aplicar(&mut self, accion: Accion, vista: &[ParrafoRevisado]) {
+        let paso = match accion {
+            Accion::Deshacer => {
+                if let Some(paso) = self.hechos.pop() {
+                    let inverso = self.intercambiar(paso);
+                    self.deshechos.push(inverso);
+                }
+                return;
+            }
+            Accion::Rehacer => {
+                if let Some(paso) = self.deshechos.pop() {
+                    let inverso = self.intercambiar(paso);
+                    self.hechos.push(inverso);
+                }
+                return;
+            }
+            Accion::Escribir { id, texto } => self.escribir([(id, texto)]),
+            Accion::EscribirEnTodas { id, texto } => self.escribir(iguales_a(id, &texto, vista)),
+            Accion::Aceptar { id } => self.cambiar(id, |c| c.revisada = true).into(),
+            Accion::AgregarAlVocabulario { id } => Paso {
+                palabras: vec![self.cambiar(id, |c| c.revisada = true)],
+                vocabulario: buscar_palabra(vista, id)
+                    .map(|p| (clave(&p.texto), true))
+                    .into_iter()
+                    .collect(),
+            },
+            Accion::AceptarSignos { signo } => {
+                let propuestas = palabras(vista).filter_map(|p| match &p.duda {
+                    Some(Duda::Signo(propuesta)) if propuesta.signo == signo => {
+                        Some((p.id, propuesta.texto.clone()))
+                    }
+                    _ => None,
+                });
+                self.escribir(propuestas)
+            }
+            Accion::SepararParrafo { id } => {
+                self.cambiar(id, |c| c.empieza_parrafo = Some(true)).into()
+            }
+            Accion::UnirParrafo { id } => {
+                self.cambiar(id, |c| c.empieza_parrafo = Some(false)).into()
+            }
+            Accion::Reemplazar { consulta, elegidas } => {
+                self.escribir(reemplazar(vista, &consulta, &elegidas))
+            }
+        };
+        if paso.palabras.is_empty() && paso.vocabulario.is_empty() {
+            return;
+        }
+        let inverso = self.intercambiar(paso);
+        self.hechos.push(inverso);
+        self.deshechos.clear();
+    }
+
+    fn escribir(&self, textos: impl IntoIterator<Item = (IdPalabra, String)>) -> Paso {
+        Paso {
+            palabras: textos
+                .into_iter()
+                .map(|(id, texto)| {
+                    let texto = texto.split_whitespace().collect::<Vec<_>>().join(" ");
+                    self.cambiar(id, |c| {
+                        c.texto = Some(texto);
+                        c.revisada = true;
+                    })
+                })
+                .collect(),
+            vocabulario: Vec::new(),
+        }
+    }
+
+    fn cambiar(
+        &self,
+        id: IdPalabra,
+        cambio: impl FnOnce(&mut Correccion),
+    ) -> (IdPalabra, Option<Correccion>) {
+        let mut correccion = self.correcciones.get(&id).cloned().unwrap_or_default();
+        cambio(&mut correccion);
+        (id, Some(correccion))
+    }
+
+    /// Pone el estado de `paso` y devuelve el que había, que es justo el paso contrario.
+    fn intercambiar(&mut self, paso: Paso) -> Paso {
+        let palabras = paso
+            .palabras
+            .into_iter()
+            .map(|(id, correccion)| {
+                let anterior = match correccion {
+                    Some(correccion) => self.correcciones.insert(id, correccion),
+                    None => self.correcciones.remove(&id),
+                };
+                (id, anterior)
+            })
+            .collect();
+        let vocabulario = paso
+            .vocabulario
+            .into_iter()
+            .map(|(palabra, agregar)| {
+                let estaba = match agregar {
+                    true => !self.vocabulario.insert(palabra.clone()),
+                    false => self.vocabulario.remove(&palabra),
+                };
+                (palabra, estaba)
+            })
+            .collect();
+        Paso {
+            palabras,
+            vocabulario,
+        }
+    }
+
+    pub fn detalle(
+        &self,
+        id: IdPalabra,
+        parrafos: &[Parrafo],
+        vista: &[ParrafoRevisado],
+        diccionario: &Diccionario,
+    ) -> Option<Detalle> {
+        let actual = buscar_palabra(vista, id)?;
+        let original = parrafos
+            .iter()
+            .flat_map(|p| &p.palabras)
+            .find(|p| p.id == id)?;
+        let propuesta = match &actual.duda {
+            Some(Duda::Signo(propuesta)) => Some(propuesta.clone()),
+            // Una desconocida también puede traer un signo por corregir.
+            Some(Duda::Desconocida) => proponer_en_su_parrafo(vista, id),
+            _ => None,
+        };
+        let signos_iguales = propuesta.as_ref().map_or(0, |propuesta| {
+            palabras(vista)
+                .filter(|p| matches!(&p.duda, Some(Duda::Signo(s)) if s.signo == propuesta.signo))
+                .count()
+        });
+        let mut sugerencias = sugerir(original, &actual.texto, diccionario);
+        if let Some(propuesta) = propuesta {
+            sugerencias.retain(|s| *s != propuesta.texto);
+            sugerencias.insert(0, propuesta.texto);
+        }
+        let clave_actual = clave(&actual.texto);
+        Some(Detalle {
+            original: (original.texto != actual.texto).then(|| original.texto.clone()),
+            sugerencias,
+            iguales: palabras(vista)
+                .filter(|p| !clave_actual.is_empty() && clave(&p.texto) == clave_actual)
+                .count(),
+            signos_iguales,
+            empieza_parrafo: vista
+                .iter()
+                .any(|p| p.palabras.first().is_some_and(|p| p.id == id)),
+        })
+    }
+}
+
+impl From<(IdPalabra, Option<Correccion>)> for Paso {
+    fn from(palabra: (IdPalabra, Option<Correccion>)) -> Self {
+        Self {
+            palabras: vec![palabra],
+            vocabulario: Vec::new(),
+        }
+    }
+}
+
+struct Armado<'a> {
+    tipo: Tipo,
+    lugar: Lugar,
+    palabras: Vec<(&'a PalabraDelLibro, String)>,
+}
+
+fn clave(texto: &str) -> String {
+    sin_puntuacion(texto).to_lowercase()
+}
+
+fn palabras(vista: &[ParrafoRevisado]) -> impl Iterator<Item = &PalabraRevisada> {
+    vista.iter().flat_map(|p| &p.palabras)
+}
+
+fn buscar_palabra(vista: &[ParrafoRevisado], id: IdPalabra) -> Option<&PalabraRevisada> {
+    palabras(vista).find(|p| p.id == id)
+}
+
+fn proponer_en_su_parrafo(vista: &[ParrafoRevisado], id: IdPalabra) -> Option<Propuesta> {
+    let (parrafo, i) = vista.iter().find_map(|p| {
+        let i = p.palabras.iter().position(|p| p.id == id)?;
+        Some((p, i))
+    })?;
+    let textos: Vec<&str> = parrafo.palabras.iter().map(|p| p.texto.as_str()).collect();
+    proponer(&textos).swap_remove(i)
+}
+
+/// El texto nuevo de esta palabra y de todas las iguales, cada una con sus signos y mayúsculas.
+fn iguales_a(id: IdPalabra, texto: &str, vista: &[ParrafoRevisado]) -> Vec<(IdPalabra, String)> {
+    let Some(actual) = buscar_palabra(vista, id) else {
+        return Vec::new();
+    };
+    let vieja = sin_puntuacion(&actual.texto);
+    let nueva = sin_puntuacion(texto);
+    if vieja.is_empty() || nueva.is_empty() {
+        return vec![(id, texto.to_string())];
+    }
+    // Se corrigió una con mayúscula por ir al principio de la frase: las demás van en minúscula.
+    let mayuscula = |t: &str| t.starts_with(char::is_uppercase);
+    let nueva = match mayuscula(vieja) && mayuscula(nueva) {
+        true => nueva.to_lowercase(),
+        false => nueva.to_string(),
+    };
+    let clave_vieja = clave(vieja);
+    palabras(vista)
+        .filter(|p| p.id != id && clave(&p.texto) == clave_vieja)
+        .map(|p| {
+            let centro = sin_puntuacion(&p.texto);
+            let cambiada = con_las_mayusculas_de(centro, &nueva);
+            (p.id, p.texto.replacen(centro, &cambiada, 1))
+        })
+        .chain([(id, texto.to_string())])
+        .collect()
+}
+
+fn letras_dudosas(palabra: &PalabraDelLibro) -> Option<Duda> {
+    let omitida = |o: Option<(char, f32)>| o.is_some_and(|(_, p)| p > LETRA_OMITIDA);
+    let letras: Vec<usize> = palabra
+        .letras
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.confianza < LETRA_DUDOSA || omitida(l.omitida_antes))
+        .map(|(i, _)| i)
+        .collect();
+    (!letras.is_empty()).then_some(Duda::Letras { letras })
+}
+
+/// Un tramo de párrafos que cambió: se quitan `quitar` desde `desde` y se ponen estos.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Cambio<'a> {
+    pub desde: usize,
+    pub quitar: usize,
+    pub parrafos: &'a [ParrafoRevisado],
+}
+
+/// Lo mínimo para pasar de una vista a la otra. Se aplican en orden.
+pub fn cambios<'a>(antes: &[ParrafoRevisado], ahora: &'a [ParrafoRevisado]) -> Vec<Cambio<'a>> {
+    if antes.len() == ahora.len() {
+        let distinto = |i: &usize| antes[*i] != ahora[*i];
+        let indices: Vec<usize> = (0..ahora.len()).filter(distinto).collect();
+        return indices
+            .chunk_by(|a, b| a + 1 == *b)
+            .map(|tramo| Cambio {
+                desde: tramo[0],
+                quitar: tramo.len(),
+                parrafos: &ahora[tramo[0]..tramo[0] + tramo.len()],
+            })
+            .collect();
+    }
+    let iguales = |a: &ParrafoRevisado, b: &ParrafoRevisado| a == b;
+    let al_principio = antes
+        .iter()
+        .zip(ahora)
+        .take_while(|(a, b)| iguales(a, b))
+        .count();
+    let al_final = antes[al_principio..]
+        .iter()
+        .rev()
+        .zip(ahora[al_principio..].iter().rev())
+        .take_while(|(a, b)| iguales(a, b))
+        .count();
+    vec![Cambio {
+        desde: al_principio,
+        quitar: antes.len() - al_principio - al_final,
+        parrafos: &ahora[al_principio..ahora.len() - al_final],
+    }]
+}
+
+#[cfg(test)]
+pub(crate) mod pruebas {
+    use super::*;
+    use crate::disposicion::Bloque;
+    use crate::dudas::pruebas::diccionario;
+    use crate::libro::Libro;
+    use crate::ocr::pruebas::renglon;
+
+    fn libro(textos: &[&str]) -> Libro {
+        let mut libro = Libro::default();
+        let bloques = textos
+            .iter()
+            .enumerate()
+            .map(|(i, texto)| {
+                let renglon = renglon(texto, 0.0, i as f32 * 50.0);
+                Bloque {
+                    tipo: Tipo::Texto,
+                    caja: renglon.caja(),
+                    renglones: vec![renglon],
+                }
+            })
+            .collect();
+        libro.agregar(bloques, &diccionario());
+        libro
+    }
+
+    /// Un libro ya revisado, con un párrafo por texto.
+    pub(crate) fn revisado(textos: &[&str]) -> Vec<ParrafoRevisado> {
+        Revision::default().ver(libro(textos).parrafos(), &diccionario())
+    }
+
+    struct Mesa {
+        libro: Libro,
+        revision: Revision,
+        vista: Vec<ParrafoRevisado>,
+    }
+
+    impl Mesa {
+        fn nueva(textos: &[&str]) -> Self {
+            Self {
+                libro: libro(textos),
+                revision: Revision::default(),
+                vista: revisado(textos),
+            }
+        }
+
+        fn hacer(&mut self, accion: Accion) {
+            self.revision.aplicar(accion, &self.vista);
+            self.vista = self.revision.ver(self.libro.parrafos(), &diccionario());
+        }
+
+        fn textos(&self) -> Vec<String> {
+            self.vista.iter().map(ParrafoRevisado::texto).collect()
+        }
+
+        fn id(&self, texto: &str) -> IdPalabra {
+            palabras(&self.vista).find(|p| p.texto == texto).unwrap().id
+        }
+
+        fn desconocidas(&self) -> Vec<&str> {
+            palabras(&self.vista)
+                .filter(|p| p.duda == Some(Duda::Desconocida))
+                .map(|p| p.texto.as_str())
+                .collect()
+        }
+    }
+
+    #[test]
+    fn corrige_deshace_y_rehace() {
+        let mut m = Mesa::nueva(&["dijo montana."]);
+        assert_eq!(m.desconocidas(), ["montana."]);
+        let id = m.id("montana.");
+        m.hacer(Accion::Escribir {
+            id,
+            texto: " montaña. ".into(),
+        });
+        assert_eq!(m.textos(), ["dijo montaña."]);
+        assert!(m.desconocidas().is_empty());
+        m.hacer(Accion::Deshacer);
+        assert_eq!(m.textos(), ["dijo montana."]);
+        assert_eq!(m.desconocidas(), ["montana."]);
+        m.hacer(Accion::Rehacer);
+        assert_eq!(m.textos(), ["dijo montaña."]);
+        assert!(!m.revision.se_puede_rehacer());
+    }
+
+    #[test]
+    fn un_cambio_nuevo_olvida_lo_deshecho() {
+        let mut m = Mesa::nueva(&["dijo montana."]);
+        let id = m.id("montana.");
+        m.hacer(Accion::Aceptar { id });
+        m.hacer(Accion::Deshacer);
+        m.hacer(Accion::Aceptar { id: m.id("dijo") });
+        assert!(!m.revision.se_puede_rehacer());
+    }
+
+    #[test]
+    fn quitar_la_unica_palabra_quita_el_parrafo() {
+        let mut m = Mesa::nueva(&["Pasa.", "xx", "Dijo."]);
+        m.hacer(Accion::Escribir {
+            id: m.id("xx"),
+            texto: String::new(),
+        });
+        assert_eq!(m.textos(), ["Pasa.", "Dijo."]);
+        m.hacer(Accion::Deshacer);
+        assert_eq!(m.textos().len(), 3);
+    }
+
+    #[test]
+    fn cambia_todas_las_iguales_con_sus_signos_y_mayusculas() {
+        let mut m = Mesa::nueva(&["Montana, dijo.", "La montana dijo «montana»."]);
+        m.hacer(Accion::EscribirEnTodas {
+            id: m.id("Montana,"),
+            texto: "Montaña,".into(),
+        });
+        assert_eq!(m.textos(), ["Montaña, dijo.", "La montaña dijo «montaña»."]);
+        m.hacer(Accion::Deshacer);
+        assert_eq!(m.textos()[0], "Montana, dijo.");
+    }
+
+    #[test]
+    fn el_vocabulario_desmarca_en_todo_el_libro_y_se_deshace() {
+        let mut m = Mesa::nueva(&["Ibáñez dijo.", "Pasa, Ibáñez."]);
+        assert_eq!(m.desconocidas().len(), 2);
+        m.hacer(Accion::AgregarAlVocabulario {
+            id: m.id("Ibáñez")
+        });
+        assert!(m.desconocidas().is_empty());
+        m.hacer(Accion::Deshacer);
+        assert_eq!(m.desconocidas().len(), 2);
+    }
+
+    #[test]
+    fn un_nombre_que_se_repite_no_se_marca() {
+        let m = Mesa::nueva(&["Ibáñez dijo.", "Pasa, Ibáñez.", "Dijo Ibáñez."]);
+        assert!(m.desconocidas().is_empty());
+    }
+
+    #[test]
+    fn separa_y_une_parrafos() {
+        let mut m = Mesa::nueva(&["Dijo. Pasa. Respondió."]);
+        m.hacer(Accion::SepararParrafo { id: m.id("Pasa.") });
+        assert_eq!(m.textos(), ["Dijo.", "Pasa. Respondió."]);
+        m.hacer(Accion::Deshacer);
+        assert_eq!(m.textos().len(), 1);
+
+        let mut m = Mesa::nueva(&["Dijo.", "Pasa.", "Respondió."]);
+        m.hacer(Accion::UnirParrafo { id: m.id("Pasa.") });
+        assert_eq!(m.textos(), ["Dijo. Pasa.", "Respondió."]);
+        m.hacer(Accion::SepararParrafo { id: m.id("Pasa.") });
+        assert_eq!(m.textos(), ["Dijo.", "Pasa.", "Respondió."]);
+    }
+
+    #[test]
+    fn propone_signos_y_los_acepta_juntos() {
+        let mut m = Mesa::nueva(&["-Pasa -dijo-.", "Pasa! Dijo."]);
+        let detalle =
+            m.revision
+                .detalle(m.id("-Pasa"), m.libro.parrafos(), &m.vista, &diccionario());
+        let detalle = detalle.unwrap();
+        assert_eq!(detalle.sugerencias, ["—Pasa"]);
+        assert_eq!(detalle.signos_iguales, 2);
+        m.hacer(Accion::AceptarSignos { signo: Signo::Raya });
+        assert_eq!(m.textos(), ["—Pasa —dijo—.", "Pasa! Dijo."]);
+        m.hacer(Accion::AceptarSignos {
+            signo: Signo::Exclamacion,
+        });
+        assert_eq!(m.textos()[1], "¡Pasa! Dijo.");
+    }
+
+    #[test]
+    fn las_correcciones_sobreviven_a_las_paginas_nuevas() {
+        let mut m = Mesa::nueva(&["dijo montana."]);
+        m.hacer(Accion::Escribir {
+            id: m.id("montana."),
+            texto: "montaña.".into(),
+        });
+        let pagina = |texto: &str| {
+            let renglon = renglon(texto, 0.0, 0.0);
+            vec![Bloque {
+                tipo: Tipo::Texto,
+                caja: renglon.caja(),
+                renglones: vec![renglon],
+            }]
+        };
+        m.libro.agregar(pagina("Pasa."), &diccionario());
+        m.vista = m.revision.ver(m.libro.parrafos(), &diccionario());
+        assert_eq!(m.textos(), ["dijo montaña.", "Pasa."]);
+    }
+
+    #[test]
+    fn envia_solo_lo_que_cambio() {
+        let antes = revisado(&["Uno.", "Dos.", "Tres.", "Cuatro."]);
+        let ahora = revisado(&["Uno.", "Doce.", "Tres.", "Catorce."]);
+        let tramos: Vec<(usize, usize)> = cambios(&antes, &ahora)
+            .iter()
+            .map(|c| (c.desde, c.quitar))
+            .collect();
+        assert_eq!(tramos, [(1, 1), (3, 1)]);
+        assert!(cambios(&antes, &antes).is_empty());
+
+        let mas_corto = [antes[0].clone(), antes[3].clone()];
+        let cambio = &cambios(&antes, &mas_corto)[0];
+        assert_eq!((cambio.desde, cambio.quitar), (1, 2));
+        assert!(cambio.parrafos.is_empty());
+    }
+}

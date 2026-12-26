@@ -24,6 +24,7 @@ use tyto_nucleo::libro::{LectorDeLibros, Libro};
 use tyto_nucleo::ocr::{Ajustes, Lector, Renglon, abrir_foto, renglones_perdidos};
 use tyto_nucleo::parrafos::Parrafo;
 use tyto_nucleo::pdf::ArchivoPdf;
+use tyto_nucleo::revision::{Duda, Revision};
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -67,6 +68,8 @@ enum Orden {
     },
     /// Compara los párrafos de cada foto con los correctos: `foto.jpg` junto a `foto.parrafos.txt`.
     Parrafos { carpeta: PathBuf },
+    /// Cuenta cuántos errores se marcan y si la sugerencia es la correcta. Usa `foto.parrafos.txt`.
+    Revision { carpeta: PathBuf },
     /// Prueba varios umbrales de duda con lo que guardó `medir`.
     Umbral { mediciones: Vec<PathBuf> },
     /// Crea fotos simuladas a partir de páginas limpias en PNG.
@@ -145,6 +148,7 @@ fn main() -> Result<()> {
             salida,
         } => libro(&opciones, origen, *desde, *paginas, salida),
         Orden::Parrafos { carpeta } => parrafos(&opciones, carpeta).map(|_| ()),
+        Orden::Revision { carpeta } => revision(&opciones, carpeta),
         Orden::Umbral { mediciones } => umbral(mediciones),
         Orden::Degradar { limpias, salida } => simular(limpias, salida),
         Orden::Humo { muestra, maximo } => {
@@ -499,6 +503,24 @@ fn libro(
         libro.parrafos().len(),
         salida.display()
     );
+
+    let inicio = Instant::now();
+    let vista = Revision::default().ver(libro.parrafos(), &lector.diccionario);
+    let tardo = inicio.elapsed().as_millis();
+    let palabras: Vec<_> = vista.iter().flat_map(|p| &p.palabras).collect();
+    let cuenta = |es: fn(&Duda) -> bool| {
+        palabras
+            .iter()
+            .filter(|p| p.duda.as_ref().is_some_and(es))
+            .count()
+    };
+    println!(
+        "{} palabras: {} desconocidas, {} con letras dudosas y {} signos por proponer ({tardo} ms)",
+        palabras.len(),
+        cuenta(|d| matches!(d, Duda::Desconocida)),
+        cuenta(|d| matches!(d, Duda::Letras { .. })),
+        cuenta(|d| matches!(d, Duda::Signo(_))),
+    );
     Ok(())
 }
 
@@ -578,6 +600,73 @@ fn parrafos(opciones: &Opciones, carpeta: &Path) -> Result<bool> {
     }
     println!("{:<20} {bien:>8} {esperados:>8} {de_mas:>8}", "TOTAL");
     Ok(bien == esperados && de_mas == 0)
+}
+
+fn revision(opciones: &Opciones, carpeta: &Path) -> Result<()> {
+    let lector = LectorDeLibros::abrir(&opciones.recursos, Ajustes::default())?;
+    println!(
+        "{:<20} {:>8} {:>5} {:>9} {:>9} {:>9} {:>7}",
+        "foto", "palabras", "mal", "marcadas", "primera", "alguna", "de más"
+    );
+    let mut total = [0usize; 6];
+    let mostrar = |titulo: &str, n: [usize; 6]| {
+        println!(
+            "{titulo:<20} {:>8} {:>5} {:>9} {:>9} {:>9} {:>7}",
+            n[0], n[1], n[2], n[3], n[4], n[5]
+        );
+    };
+    let mut lento = 0.0f64;
+    for ruta in fotos(carpeta)? {
+        let correcto = ruta.with_extension("parrafos.txt");
+        if !correcto.is_file() {
+            continue;
+        }
+        let mut libro = Libro::default();
+        for (_, pagina) in lector.leer(abrir_foto(&ruta)?)? {
+            libro.agregar(pagina.bloques, &lector.diccionario);
+        }
+        let revision = Revision::default();
+        let vista = revision.ver(libro.parrafos(), &lector.diccionario);
+        let leidas: Vec<_> = vista.iter().flat_map(|p| &p.palabras).collect();
+        let correctas: Vec<String> = fs::read_to_string(correcto)?
+            .lines()
+            .filter_map(|l| l.split_once("] "))
+            .flat_map(|(_, texto)| texto.split_whitespace())
+            .map(normalizar)
+            .collect();
+        let textos: Vec<String> = leidas.iter().map(|p| normalizar(&p.texto)).collect();
+        let mut n = [leidas.len(), 0, 0, 0, 0, 0];
+        for paso in alinear_palabras(&correctas, &textos) {
+            let (correcta, j) = match paso {
+                Paso::Falta(_) => continue,
+                Paso::Pareja(i, j) => (correctas[i].as_str(), j),
+                Paso::Sobra(j) => ("", j),
+            };
+            let marcada = leidas[j].duda.is_some();
+            if correcta == textos[j] {
+                n[5] += usize::from(marcada);
+                continue;
+            }
+            n[1] += 1;
+            n[2] += usize::from(marcada);
+            let inicio = Instant::now();
+            let detalle =
+                revision.detalle(leidas[j].id, libro.parrafos(), &vista, &lector.diccionario);
+            lento = lento.max(inicio.elapsed().as_secs_f64());
+            // Una sugerencia puede separar dos palabras que el OCR pegó.
+            let sirve = |s: &String| s.split(' ').next() == Some(correcta);
+            let sugerencias = detalle.map(|d| d.sugerencias).unwrap_or_default();
+            n[3] += usize::from(sugerencias.first().is_some_and(sirve));
+            n[4] += usize::from(sugerencias.iter().any(sirve));
+        }
+        mostrar(&nombre(&ruta), n);
+        for (suma, n) in total.iter_mut().zip(n) {
+            *suma += n;
+        }
+    }
+    mostrar("TOTAL", total);
+    println!("La sugerencia más lenta tardó {:.0} ms", lento * 1000.0);
+    Ok(())
 }
 
 fn simular(limpias: &Path, salida: &Path) -> Result<()> {

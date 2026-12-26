@@ -6,9 +6,22 @@ use crate::disposicion::{Bloque, Tipo, empieza_con_llamada, es_cifra, mediana};
 use crate::dudas::{Diccionario, sin_puntuacion};
 use crate::ocr::{Caja, Letra, Palabra, Renglon};
 
+/// Número de una palabra, el mismo mientras el libro exista: página y lugar dentro de ella.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct IdPalabra(u64);
+
+impl IdPalabra {
+    fn nuevo(pagina: usize, orden: usize) -> Self {
+        // Cabe en los números de JavaScript, que son exactos hasta 2^53.
+        Self(pagina as u64 * 100_000 + orden as u64)
+    }
+}
+
 /// Una palabra del libro. Si venía cortada con guion, tiene un lugar por cada pedazo.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PalabraDelLibro {
+    pub id: IdPalabra,
     pub texto: String,
     pub letras: Vec<Letra>,
     pub lugares: Vec<Lugar>,
@@ -36,10 +49,18 @@ impl Parrafo {
         palabras.join(" ")
     }
 
-    fn agregar(&mut self, renglones: &[Renglon], pagina: usize, diccionario: &Diccionario) {
+    /// `orden` es el lugar de la primera palabra dentro de la página.
+    fn agregar(
+        &mut self,
+        renglones: &[Renglon],
+        pagina: usize,
+        mut orden: usize,
+        diccionario: &Diccionario,
+    ) {
         for renglon in renglones {
             for (i, palabra) in renglon.palabras.iter().enumerate() {
-                let nueva = PalabraDelLibro::nueva(palabra, pagina);
+                let nueva = PalabraDelLibro::nueva(palabra, pagina, orden);
+                orden += 1;
                 match self.palabras.last_mut() {
                     Some(anterior) if i == 0 && anterior.va_cortada(&nueva) => {
                         anterior.pegar(nueva, diccionario)
@@ -111,8 +132,9 @@ impl Parrafo {
 }
 
 impl PalabraDelLibro {
-    fn nueva(palabra: &Palabra, pagina: usize) -> Self {
+    fn nueva(palabra: &Palabra, pagina: usize, orden: usize) -> Self {
         Self {
+            id: IdPalabra::nuevo(pagina, orden),
             texto: unificar_cifras(&palabra.texto()),
             letras: palabra.letras.clone(),
             lugares: vec![Lugar {
@@ -149,8 +171,17 @@ impl PalabraDelLibro {
 }
 
 /// Arma los párrafos de un bloque. El modelo a veces junta varios en una sola zona.
-pub fn armar(bloque: &Bloque, pagina: usize, diccionario: &Diccionario) -> Vec<Parrafo> {
-    let nuevo = |renglones: &[Renglon]| {
+///
+/// `orden` es el lugar en la página de la primera palabra del bloque.
+pub fn armar(
+    bloque: &Bloque,
+    pagina: usize,
+    orden: usize,
+    diccionario: &Diccionario,
+) -> Vec<Parrafo> {
+    let nuevo = |desde: usize, hasta: usize| {
+        let renglones = &bloque.renglones[desde..hasta];
+        let orden = orden + contar_palabras(&bloque.renglones[..desde]);
         let caja = renglones
             .iter()
             .map(Renglon::caja)
@@ -164,7 +195,7 @@ pub fn armar(bloque: &Bloque, pagina: usize, diccionario: &Diccionario) -> Vec<P
                 .last()
                 .is_some_and(|r| !es_corto(&r.caja(), &bloque.renglones)),
         };
-        parrafo.agregar(renglones, pagina, diccionario);
+        parrafo.agregar(renglones, pagina, orden, diccionario);
         parrafo
     };
     if bloque.tipo.es_recorte() {
@@ -182,12 +213,16 @@ pub fn armar(bloque: &Bloque, pagina: usize, diccionario: &Diccionario) -> Vec<P
     let mut desde = 0;
     for i in 1..bloque.renglones.len() {
         if empieza_parrafo(bloque, i) {
-            parrafos.push(nuevo(&bloque.renglones[desde..i]));
+            parrafos.push(nuevo(desde, i));
             desde = i;
         }
     }
-    parrafos.push(nuevo(&bloque.renglones[desde..]));
+    parrafos.push(nuevo(desde, bloque.renglones.len()));
     parrafos
+}
+
+pub fn contar_palabras(renglones: &[Renglon]) -> usize {
+    renglones.iter().map(|r| r.palabras.len()).sum()
 }
 
 /// Si el renglón `i` empieza un párrafo nuevo dentro de su bloque.
@@ -307,7 +342,7 @@ mod pruebas {
     }
 
     fn textos(bloque: &Bloque) -> Vec<String> {
-        armar(bloque, 0, &diccionario())
+        armar(bloque, 0, 0, &diccionario())
             .iter()
             .map(Parrafo::texto)
             .collect()
@@ -320,7 +355,7 @@ mod pruebas {
             &[("  Subió a la mon-", 0.0), ("taña y no volvió.", 0.0)],
         );
         assert_eq!(textos(&b), ["Subió a la montaña y no volvió."]);
-        let palabras = &armar(&b, 0, &diccionario())[0].palabras;
+        let palabras = &armar(&b, 0, 0, &diccionario())[0].palabras;
         assert_eq!(palabras[3].lugares.len(), 2);
         assert_eq!(palabras[3].letras.len(), 7);
     }
@@ -386,10 +421,11 @@ mod pruebas {
     #[test]
     fn sigue_en_la_otra_pagina() {
         let d = diccionario();
-        let mut parrafo = armar(&bloque(Tipo::Texto, &[("Subió a la mon-", 0.0)]), 0, &d).remove(0);
+        let mut parrafo =
+            armar(&bloque(Tipo::Texto, &[("Subió a la mon-", 0.0)]), 0, 0, &d).remove(0);
         let siguiente = bloque(Tipo::Texto, &[("taña azul.", 0.0)]);
         assert!(parrafo.sigue_en(&siguiente, true));
-        parrafo.continuar(armar(&siguiente, 1, &d).remove(0), &d);
+        parrafo.continuar(armar(&siguiente, 1, 0, &d).remove(0), &d);
         assert_eq!(parrafo.texto(), "Subió a la montaña azul.");
         assert_eq!(parrafo.palabras[3].lugares[1].pagina, 1);
     }
@@ -397,7 +433,7 @@ mod pruebas {
     #[test]
     fn la_sangria_decide_cuando_la_pagina_termina_en_punto() {
         let d = diccionario();
-        let parrafo = armar(&bloque(Tipo::Texto, &[("Terminó aquí.", 0.0)]), 0, &d).remove(0);
+        let parrafo = armar(&bloque(Tipo::Texto, &[("Terminó aquí.", 0.0)]), 0, 0, &d).remove(0);
         let sin = bloque(Tipo::Texto, &[("Otra frase", 0.0), ("más larga.", 0.0)]);
         let con = bloque(Tipo::Texto, &[("Otra frase", 30.0), ("más larga.", 0.0)]);
         assert!(parrafo.sigue_en(&sin, true));
@@ -408,7 +444,7 @@ mod pruebas {
     #[test]
     fn una_nota_sigue_si_no_trae_llamada() {
         let d = diccionario();
-        let nota = armar(&bloque(Tipo::Nota, &[("(18) Pluto: dios.", 0.0)]), 0, &d).remove(0);
+        let nota = armar(&bloque(Tipo::Nota, &[("(18) Pluto: dios.", 0.0)]), 0, 0, &d).remove(0);
         assert!(nota.sigue_en(&bloque(Tipo::Nota, &[("tribución", 0.0)]), true));
         assert!(!nota.sigue_en(&bloque(Tipo::Nota, &[("(19) Otra", 0.0)]), true));
     }

@@ -41,6 +41,13 @@ impl Diccionario {
             .filter(|parte| !parte.is_empty())
             .all(|parte| self.0.check(parte))
     }
+
+    /// Palabras del diccionario que se le parecen. Puede tardar decenas de milisegundos.
+    pub fn parecidas(&self, palabra: &str) -> Vec<String> {
+        let mut parecidas = Vec::new();
+        self.0.suggest(palabra, &mut parecidas);
+        parecidas
+    }
 }
 
 /// Quita comillas, rayas y puntos de las orillas.

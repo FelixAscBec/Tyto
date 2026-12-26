@@ -1,6 +1,6 @@
 //! El libro que se va armando página por página.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::Result;
@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::disposicion::{Bloque, Disposicion, Tipo, repartir};
 use crate::dudas::Diccionario;
 use crate::ocr::{Ajustes, Lector, renglones_perdidos};
-use crate::parrafos::{Parrafo, armar, contar_sangrias};
+use crate::parrafos::{Parrafo, armar, contar_palabras, contar_sangrias};
 
 /// Todo lo necesario para leer una foto. Cargarlo tarda, así que se usa el mismo para todo el libro.
 pub struct LectorDeLibros {
@@ -84,7 +84,9 @@ impl Libro {
         self.con_sangria += con_sangria;
 
         let mut encabezado_nuevo = false;
-        for clave in orillas(&bloques).filter_map(clave_de_encabezado) {
+        // Cuenta páginas: la primera y la última línea de una misma página pueden decir lo mismo.
+        let claves: HashSet<String> = orillas(&bloques).filter_map(clave_de_encabezado).collect();
+        for clave in claves {
             let veces = self.orillas.entry(clave).or_default();
             *veces += 1;
             encabezado_nuevo |= *veces == 2;
@@ -108,11 +110,16 @@ impl Libro {
         let inicio = self.parrafos.len();
         let mut cambio = inicio;
         let mut vistos: Vec<Tipo> = Vec::new();
+        let mut siguiente = 0;
         for bloque in bloques {
+            // Se cuentan también las del encabezado, para que el número de cada palabra no cambie
+            // si más adelante se descubre que lo era.
+            let orden = siguiente;
+            siguiente += contar_palabras(&bloque.renglones);
             if bloque.tipo.es_de_la_pagina() || self.es_encabezado(bloque) {
                 continue;
             }
-            let mut nuevos = armar(bloque, pagina, diccionario).into_iter();
+            let mut nuevos = armar(bloque, pagina, orden, diccionario).into_iter();
             let primero_de_su_tipo = !vistos.contains(&bloque.tipo);
             let anterior = self
                 .parrafos
@@ -231,6 +238,14 @@ mod pruebas {
         );
         assert_eq!(cambio, 1);
         assert_eq!(libro.parrafos().len(), 3);
+    }
+
+    #[test]
+    fn dos_lineas_iguales_en_una_pagina_no_son_encabezado() {
+        let mut libro = Libro::default();
+        let linea = || bloque(Tipo::Texto, &["Pasa."]);
+        libro.agregar(vec![linea(), linea()], &diccionario());
+        assert_eq!(textos(&libro), ["Pasa.", "Pasa."]);
     }
 
     #[test]

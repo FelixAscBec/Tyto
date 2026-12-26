@@ -5,10 +5,9 @@ Convierte fotos de un libro en texto limpio, sin salir de tu computadora.
 Tyto abre un PDF o las fotos de las páginas, endereza cada hoja, lee el texto y lo ordena en párrafos.
 Todo ocurre en tu equipo: no sube nada a internet. Funciona en Windows, macOS y Linux.
 
-> En desarrollo. Ya lee, permite corregir y exporta, pero **todavía no tiene instaladores**: hay que
-> construirla.
+**[Cómo instalarla](INSTALAR.md)**
 
-## Qué hace ya
+## Qué hace
 
 - Lee libros en español, aunque la hoja esté curvada, oscura o algo borrosa.
 - Une los renglones en párrafos y junta las palabras cortadas con guion, también de una página a otra.
@@ -25,13 +24,12 @@ Todo ocurre en tu equipo: no sube nada a internet. Funciona en Windows, macOS y 
 - Exporta en EPUB y en PDF con capítulos, índice, portada, imágenes y notas enlazadas.
 - Antes de exportar, avisa de las dudas sin revisar y de las páginas que faltan.
 
-En cinco fotos reales de celular se equivocó en 0.20 % de las letras. Las mediciones están en
-[fase0/README.md](fase0/README.md).
+En cinco fotos reales de celular se equivocó en 0.20 % de las letras. Un libro de 142 páginas tarda 7
+minutos en una Mac M1 Pro. Las mediciones están en [fase0/README.md](fase0/README.md).
 
 ## Qué falta
 
-1. Instaladores para Windows, macOS y Linux.
-2. Leer tablas y fórmulas. Por ahora entran al libro como imagen.
+- Leer tablas y fórmulas. Por ahora entran al libro como imagen.
 
 ## Cómo sale el libro
 
@@ -65,7 +63,7 @@ El historial para deshacer dura mientras el libro está abierto; las correccione
 | Ctrl + Z, o ⌘Z | Deshace. Con mayúsculas, rehace |
 | Ctrl + F, o ⌘F | Busca y reemplaza |
 
-## Cómo probarla
+## Cómo construirla
 
 Necesitas [Rust](https://rustup.rs) 1.95 o posterior, [Node](https://nodejs.org) 24 y las
 [bibliotecas que pide Tauri](https://v2.tauri.app/start/prerequisites/) en tu sistema. En Linux,
@@ -77,6 +75,15 @@ npm install
 npm run tauri dev
 ```
 
+`npm run tauri build` deja los instaladores de tu sistema en `target/release/bundle`. En una Mac, si
+se detiene al acomodar los iconos del DMG, usa `CI=true npm run tauri build`.
+
+Al cambiar las dependencias, corre `npm run licencias`. GitHub construye los instaladores en cada
+cambio, los instala y prueba que lean y exporten dos páginas sin internet.
+
+Para sacar una versión, cambia el número en `Cargo.toml` y `package.json`, y sube una etiqueta como
+`v0.1.0`: GitHub deja un borrador con los instaladores, y solo falta publicarlo.
+
 ## Cómo está organizado
 
 | Carpeta | Qué tiene |
@@ -85,10 +92,13 @@ npm run tauri dev
 | `src-tauri` | La app: lee en segundo plano y le cuenta el avance a la ventana |
 | `src` | La ventana, en TypeScript |
 | `fase0` | Herramienta para medir qué tan bien se lee |
-| `recursos` | Modelos y diccionario. Se descargan aparte |
+| `pruebas` | Maneja la app ya instalada, como lo haría una persona |
+| `recursos` | Licencias, y los modelos y el diccionario, que se descargan aparte |
 
 ## Licencia
 
 GPL-3.0. Los modelos PP-OCRv6, UVDoc y PP-DocLayoutV4 usan Apache 2.0. El diccionario español de
 Hunspell usa GPL-3.0, LGPL-3.0 o MPL-1.1. El PDF lo compone [Typst](https://typst.app), con Apache 2.0, y
-usa la letra Libertinus, con licencia OFL.
+usa la letra Libertinus, con licencia OFL. Los modelos los ejecuta ONNX Runtime, con licencia MIT.
+
+La lista completa está en [recursos/licencias](recursos/licencias) y en la ventana «Acerca de Tyto».

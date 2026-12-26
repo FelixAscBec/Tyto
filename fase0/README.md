@@ -55,7 +55,10 @@ cruda del modelo para tener la de cada letra, su segunda opción y las letras qu
 
 Casi todos los avisos de más son nombres propios y ortografía antigua, como «fué».
 
-**Recursos.** Unos 2.1 s por página, o 2.8 s con los párrafos, y un pico de 2.9 GB de memoria con imágenes de 2,800 píxeles de alto.
+**Recursos.** Unos 2.1 s por página, o 2.8 s con los párrafos, con imágenes de 2,800 píxeles de alto. En
+la app, un libro completo de 142 páginas tardó 6 min 57 s, sin internet y sin que fallara ninguna. La
+memoria llegó a 3.3 GB, más 0.4 GB de la ventana, y bajó a 66 MB al terminar de leer. El PDF pesaba 98 MB
+y el libro ocupa 146 MB en la biblioteca.
 
 **Revisión.** Lo anterior es palabra por palabra. En la aplicación, además, no se marca lo que da igual:
 una raya que pudo ser guion, una cifra que pudo ir elevada ni un número romano.

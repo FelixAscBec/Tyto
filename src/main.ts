@@ -118,7 +118,8 @@ function ponerAvance(nueva: Ficha, sigue: boolean) {
   barra.value = ficha.leidas;
   pausa.disabled = false;
   pausa.textContent = leyendo ? "Pausar" : "Seguir leyendo";
-  if (leyendo) avance.textContent = `Leyendo la página ${ficha.leidas + 1} de ${ficha.paginas}`;
+  // Al terminar la última página, la lectura sigue abierta un momento.
+  if (leyendo && falta) avance.textContent = `Leyendo la página ${ficha.leidas + 1} de ${ficha.paginas}`;
   else if (falta) avance.textContent = `Leídas ${ficha.leidas} de ${ficha.paginas} páginas`;
   else avance.textContent = ficha.paginas === 1 ? "1 página" : `${ficha.paginas} páginas`;
   const fallo = biblioteca.sinLeer(ficha);

@@ -218,11 +218,13 @@ fn leer(app: &AppHandle, libro: &Mutex<LibroAbierto>, alto: &AtomicBool) {
     let estado = app.state::<Estado>();
     // Quien leía antes termina primero su página: así ninguna se lee dos veces.
     let _turno = abrir(&estado.turno_de_leer);
-    if let Err(error) = leer_lo_que_falta(app, &estado, libro, alto) {
-        abrir(libro).avisar_error(&error);
-    }
+    let leido = leer_lo_que_falta(app, &estado, libro, alto);
+    let libro = abrir(libro);
     // Si la ventana ya se cerró, no hay a quién avisar.
-    let _ = abrir(libro).avisar_avance(false);
+    let _ = libro.avisar_avance(false);
+    if let Err(error) = leido {
+        libro.avisar_lectura_detenida(&error);
+    }
 }
 
 fn leer_lo_que_falta(

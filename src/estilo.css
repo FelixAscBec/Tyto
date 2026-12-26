@@ -305,6 +305,7 @@ dialog label {
 
 #nombre {
   flex: 1;
+  min-width: 120px;
   font-size: 16px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -316,6 +317,12 @@ dialog label {
   color: var(--tinta-suave);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+#avance {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 #barra {

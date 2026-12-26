@@ -86,8 +86,14 @@ function atender(aviso: Aviso) {
       ponerAvance(aviso.ficha, aviso.leyendo);
       biblioteca.cambiarFicha(aviso.ficha, aviso.leyendo);
       break;
+    case "lectura_detenida": {
+      const fallo = `La lectura se detuvo. ${aviso.mensaje}`;
+      avance.replaceChildren(crear("span", { className: "fallo" }, fallo));
+      avance.title = fallo;
+      biblioteca.decir(fallo);
+      break;
+    }
     case "error":
-      // Lo que ya se leyó está guardado: abrirlo de nuevo continúa donde se quedó.
       abierto = null;
       turno++;
       biblioteca.nadieLee();
@@ -102,6 +108,7 @@ function ponerAvance(ficha: Ficha, sigue: boolean) {
   total = ficha.paginas;
   const falta = ficha.leidas < ficha.paginas;
   nombre.textContent = ficha.titulo;
+  avance.title = "";
   barra.hidden = pausa.hidden = !falta;
   barra.max = ficha.paginas;
   barra.value = ficha.leidas;
@@ -116,12 +123,17 @@ function ponerAvance(ficha: Ficha, sigue: boolean) {
 
 async function crearDePdf(rutas: string[]) {
   let primero: number | null = null;
+  const fallos: string[] = [];
   for (const ruta of rutas) {
-    const id = await intentar(() => invoke<number>("crear_de_pdf", { ruta }));
-    primero ??= id;
+    await invoke<number>("crear_de_pdf", { ruta }).then(
+      (id) => (primero ??= id),
+      (error) => fallos.push(`${ruta.split(/[\\/]/).pop()}: ${error}`),
+    );
   }
   await biblioteca.actualizar();
-  if (primero !== null) await abrirLibro(primero);
+  // Con un libro abierto delante no se vería lo que falló.
+  if (fallos.length > 0) biblioteca.decir(fallos.join(". "));
+  else if (primero !== null) await abrirLibro(primero);
 }
 
 async function crearDeFotos(rutas: string[]) {

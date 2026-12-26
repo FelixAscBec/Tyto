@@ -54,6 +54,11 @@ pub enum Aviso {
         ficha: Ficha,
         leyendo: bool,
     },
+    /// No se pudo leer más. El libro sigue abierto con lo que ya tiene.
+    LecturaDetenida {
+        mensaje: String,
+    },
+    /// No se pudo abrir el libro.
     Error {
         mensaje: String,
     },
@@ -240,9 +245,9 @@ impl LibroAbierto {
         Ok(())
     }
 
-    pub fn avisar_error(&self, error: &anyhow::Error) {
+    pub fn avisar_lectura_detenida(&self, error: &anyhow::Error) {
         // Si la ventana ya se cerró, no hay a quién avisar.
-        let _ = self.avisos.send(Aviso::Error {
+        let _ = self.avisos.send(Aviso::LecturaDetenida {
             mensaje: format!("{error:#}"),
         });
     }

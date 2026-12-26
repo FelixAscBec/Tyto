@@ -118,8 +118,7 @@ cargo run --release -p tyto-fase0 -- libro libro.pdf --desde 9 --paginas 20
 Para comparar con el modelo grande: `recursos/descargar.sh --medium`, 139 MB más.
 
 `medir` necesita la transcripción correcta en `foto.txt`, junto a `foto.jpg`, y `parrafos` y
-`revision` la necesitan en `foto.parrafos.txt`, con un párrafo por línea. Las fotos HEIC hay que
-convertirlas antes a JPG.
+`revision` la necesitan en `foto.parrafos.txt`, con un párrafo por línea.
 
 `fase0/fotos/`, `fase0/resultados/` y `recursos/` quedan fuera de git, salvo el script de descarga. En pantalla solo salen
 cifras: el texto de los libros se guarda en `resultados/`.

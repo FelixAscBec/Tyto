@@ -29,6 +29,7 @@ export type Aviso =
   | { evento: "pagina_fallida"; pagina: number; mensaje: string }
   | { evento: "retomado"; ficha: Ficha; lugar: number | null }
   | { evento: "avance"; ficha: Ficha; leyendo: boolean }
+  | { evento: "lectura_detenida"; mensaje: string }
   | { evento: "error"; mensaje: string };
 
 export type Hoja = {

@@ -3,5 +3,5 @@
   "identifier": "principal",
   "description": "Lo que puede hacer la ventana de Tyto",
   "windows": ["main"],
-  "permissions": ["core:default", "dialog:allow-open", "dialog:allow-message"]
+  "permissions": ["core:default", "dialog:allow-open", "dialog:allow-save", "dialog:allow-message"]
 }

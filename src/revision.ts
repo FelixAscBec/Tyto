@@ -4,7 +4,7 @@ import { message } from "@tauri-apps/plugin-dialog";
 import { buscar, crear } from "./dom";
 import * as paginas from "./paginas";
 import * as texto from "./texto";
-import type { Accion, Aviso, Detalle, Palabra } from "./tipos";
+import type { Accion, Aviso, Detalle, Palabra, TipoDeParrafo } from "./tipos";
 
 const mesa = buscar<HTMLFormElement>("mesa");
 const recortes = buscar("recortes");
@@ -16,6 +16,8 @@ const enTodas = buscar<HTMLButtonElement>("en-todas");
 const signos = buscar<HTMLButtonElement>("signos");
 const vocabulario = buscar<HTMLButtonElement>("vocabulario");
 const parrafo = buscar<HTMLButtonElement>("parrafo");
+const tipo = buscar<HTMLSelectElement>("tipo");
+const campoTipo = buscar("campo-tipo");
 const cuenta = buscar("cuenta");
 const anterior = buscar<HTMLButtonElement>("anterior");
 const siguiente = buscar<HTMLButtonElement>("siguiente");
@@ -94,6 +96,11 @@ export async function elegir(id: number) {
     ...palabra.lugares.map(paginas.recortar).filter((r) => r !== null),
   );
   campo.value = palabra.texto;
+  const recorte = texto.nombreDeRecorte(texto.tipoDe(id));
+  campo.placeholder = recorte ? "Descripción" : "";
+  campo.setAttribute("aria-label", recorte ? "Descripción" : "Texto correcto");
+  campoTipo.hidden = recorte !== "";
+  tipo.value = texto.tipoDe(id) ?? "texto";
   ponerBotonGuardar();
   sugerencias.replaceChildren();
   ponerMotivo(palabra);
@@ -137,8 +144,11 @@ export function cerrar() {
   paginas.marcar([]);
 }
 
-function ponerMotivo({ duda }: Palabra) {
-  if (detalle?.original) {
+function ponerMotivo({ id, duda }: Palabra) {
+  const recorte = texto.nombreDeRecorte(texto.tipoDe(id));
+  if (recorte) {
+    motivo.textContent = `${recorte}. Saldrá como está en la foto. Si la describes, también servirá a quien no puede verla.`;
+  } else if (detalle?.original) {
     motivo.textContent = `El OCR leyó «${detalle.original}».`;
   } else if (duda?.clase === "desconocida") {
     motivo.textContent = "No está en el diccionario.";
@@ -168,7 +178,8 @@ function ponerOpciones({ id, duda }: Palabra) {
   parrafo.textContent = detalle.empieza_parrafo
     ? "Unir con el párrafo anterior"
     : "Empezar párrafo aquí";
-  parrafo.hidden = detalle.empieza_parrafo && texto.todas()[0]?.id === id;
+  parrafo.hidden =
+    campoTipo.hidden || (detalle.empieza_parrafo && texto.todas()[0]?.id === id);
   signos.hidden = duda?.clase !== "signo" || detalle.signos_iguales < 2;
   if (duda?.clase === "signo") {
     const nombre = { exclamacion: "exclamaciones", raya: "rayas" }[duda.signo];
@@ -229,6 +240,11 @@ async function volverAtras(accion: "deshacer" | "rehacer") {
   if (ultimoCambio !== null) await elegir(ultimoCambio);
 }
 
+export const irALaPrimeraDuda = () => {
+  const primera = texto.dudas()[0];
+  if (primera) void elegir(primera.id);
+};
+
 function saltar(sentido: 1 | -1) {
   const lista = texto.todas();
   const dudas = lista.filter((p) => p.duda || p.id === elegida);
@@ -284,6 +300,13 @@ parrafo.addEventListener("click", () => {
   if (elegida === null || !detalle) return;
   const accion = detalle.empieza_parrafo ? "unir_parrafo" : "separar_parrafo";
   void quedarseDespuesDe({ accion, id: elegida });
+});
+tipo.addEventListener("change", async () => {
+  const id = elegida;
+  if (id === null) return;
+  // Sin volver a elegir la palabra: el teclado se queda en la lista, por si se quiere otra opción.
+  await revisar({ accion: "cambiar_tipo", id, tipo: tipo.value as TipoDeParrafo });
+  if (elegida === id) tipo.value = texto.tipoDe(id) ?? "texto";
 });
 buscar("quitar").addEventListener("click", () => {
   if (elegida !== null) void seguirDespuesDe({ accion: "escribir", id: elegida, texto: "" });

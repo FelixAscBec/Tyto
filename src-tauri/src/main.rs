@@ -52,6 +52,9 @@ fn main() {
             ordenes::detalle,
             ordenes::buscar,
             ordenes::recordar_lugar,
+            ordenes::resumen,
+            ordenes::exportar,
+            ordenes::mostrar_en_carpeta,
         ]);
     #[cfg(target_os = "macos")]
     let app = app.on_menu_event(menu::atender);

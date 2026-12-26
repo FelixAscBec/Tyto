@@ -41,6 +41,10 @@ export const palabra = (id: number) => palabras.get(id)?.palabra;
 
 export const todas = () => parrafos.flatMap((p) => p.palabras);
 
+/** Qué es el párrafo de esta palabra. */
+export const tipoDe = (id: number) =>
+  parrafos.find((p) => p.palabras.some((palabra) => palabra.id === id))?.tipo;
+
 export const dudas = () => todas().filter((p) => p.duda);
 
 export function resaltar(id: number | null) {
@@ -89,18 +93,20 @@ function alaVista(): HTMLElement | undefined {
     if (fin <= top + 8) desde = medio + 1;
     else hasta = medio;
   }
-  const enElParrafo = texto.children[desde]?.querySelectorAll<HTMLElement>("[data-id]") ?? [];
+  const parrafo = texto.children[desde];
+  if (parrafo instanceof HTMLImageElement) return parrafo;
+  const enElParrafo = parrafo?.querySelectorAll<HTMLElement>("[data-id]") ?? [];
   return [...enElParrafo].find((palabra) => palabra.getBoundingClientRect().top >= top - 2);
 }
 
 function crearParrafo({ tipo, palabras: contenido, recorte }: Parrafo): HTMLElement {
-  if (recorte) {
-    const nombres: Partial<Record<Parrafo["tipo"], string>> = {
-      imagen: "Imagen",
-      tabla: "Tabla",
-      formula: "Fórmula",
-    };
-    return crear("img", { src: convertFileSrc(recorte), alt: nombres[tipo] ?? "" });
+  const [primera] = contenido;
+  if (recorte && primera) {
+    const alt = primera.texto || nombreDeRecorte(tipo);
+    const elemento = crear("img", { src: convertFileSrc(recorte), alt, title: alt });
+    elemento.dataset.id = String(primera.id);
+    palabras.set(primera.id, { palabra: primera, elemento });
+    return elemento;
   }
   const etiqueta = tipo === "titulo" ? "h2" : tipo === "subtitulo" ? "h3" : "p";
   const parrafo = crear(etiqueta, { className: tipo });
@@ -111,6 +117,16 @@ function crearParrafo({ tipo, palabras: contenido, recorte }: Parrafo): HTMLElem
     parrafo.append(elemento);
   }
   return parrafo;
+}
+
+/** Vacío si no es un recorte de la foto. */
+export function nombreDeRecorte(tipo: Parrafo["tipo"] | undefined): string {
+  const nombres: Partial<Record<Parrafo["tipo"], string>> = {
+    imagen: "Imagen",
+    tabla: "Tabla",
+    formula: "Fórmula",
+  };
+  return (tipo && nombres[tipo]) ?? "";
 }
 
 function crearPalabra({ id, texto, duda }: Palabra): HTMLElement {

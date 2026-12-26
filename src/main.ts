@@ -3,6 +3,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import * as biblioteca from "./biblioteca";
 import * as busqueda from "./busqueda";
+import * as exportacion from "./exportacion";
 import { buscar, crear } from "./dom";
 import * as orden from "./orden";
 import * as paginas from "./paginas";
@@ -24,14 +25,15 @@ const avance = buscar("avance");
 const barra = buscar<HTMLProgressElement>("barra");
 const pausa = buscar<HTMLButtonElement>("pausa");
 const agregarPaginas = buscar<HTMLButtonElement>("agregar-paginas");
+const exportar = buscar<HTMLButtonElement>("exportar");
 
 /** El libro cargado en la ventana. Sigue cargado, y leyéndose, al volver a la biblioteca. */
 let abierto: number | null = null;
 /** Cambia con cada libro, para ignorar los avisos atrasados del anterior. */
 let turno = 0;
 let leyendo = false;
-/** Cuántas páginas tiene el libro abierto. */
-let total = 0;
+/** Lo último que se supo del libro abierto. */
+let ficha: Ficha | null = null;
 
 function mostrar(vista: "biblioteca" | "lectura" | "orden") {
   estante.hidden = vista !== "biblioteca";
@@ -56,7 +58,7 @@ async function abrirLibro(id: number) {
   revision.empezar();
   busqueda.cerrar();
   avance.textContent = "Abriendo el libro…";
-  barra.hidden = pausa.hidden = agregarPaginas.hidden = true;
+  barra.hidden = pausa.hidden = agregarPaginas.hidden = exportar.hidden = true;
   mostrar("lectura");
 
   const avisos = new Channel<Aviso>();
@@ -78,7 +80,7 @@ function atender(aviso: Aviso) {
       paginas.agregarFallo(aviso.pagina, aviso.mensaje);
       break;
     case "retomado":
-      agregarPaginas.hidden = false;
+      agregarPaginas.hidden = exportar.hidden = false;
       ponerAvance(aviso.ficha, false);
       if (aviso.lugar !== null) revision.senalar(aviso.lugar);
       break;
@@ -103,9 +105,10 @@ function atender(aviso: Aviso) {
   }
 }
 
-function ponerAvance(ficha: Ficha, sigue: boolean) {
+function ponerAvance(nueva: Ficha, sigue: boolean) {
   leyendo = sigue;
-  total = ficha.paginas;
+  ficha = nueva;
+  exportar.disabled = ficha.leidas === ficha.fallidas;
   const falta = ficha.leidas < ficha.paginas;
   nombre.textContent = ficha.titulo;
   avance.title = "";
@@ -174,7 +177,7 @@ agregarPaginas.addEventListener("click", async () => {
   const rutas = await orden.elegirFotos();
   if (rutas.length === 0) return;
   mostrar("orden");
-  const resultado = await orden.ordenar(rutas, total);
+  const resultado = await orden.ordenar(rutas, ficha?.paginas);
   mostrar("lectura");
   if (!resultado) return;
   const fallo = await invoke<null>("agregar_fotos", { rutas: resultado.rutas }).catch(String);
@@ -182,6 +185,14 @@ agregarPaginas.addEventListener("click", async () => {
     await irALaBiblioteca();
     biblioteca.decir(fallo);
   }
+});
+
+exportar.addEventListener("click", async () => {
+  if (!ficha) return;
+  const datos = await exportacion.abrir(ficha);
+  // El título y el autor se pudieron cambiar ahí.
+  if (ficha) ponerAvance({ ...ficha, ...datos }, leyendo);
+  await biblioteca.actualizar();
 });
 
 biblioteca.empezar(

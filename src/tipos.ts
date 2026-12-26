@@ -43,8 +43,12 @@ export type Hoja = {
 /** Se quitan `quitar` párrafos desde `desde` y se ponen estos. */
 export type Cambio = { desde: number; quitar: number; parrafos: Parrafo[] };
 
+/** Los que puede elegir quien revisa. */
+export type TipoDeParrafo = "titulo" | "subtitulo" | "texto" | "nota" | "pie_de_foto";
+
 export type Parrafo = {
-  tipo: "titulo" | "subtitulo" | "texto" | "nota" | "imagen" | "tabla" | "formula";
+  tipo: TipoDeParrafo | "imagen" | "tabla" | "formula";
+  /** Una imagen tiene una sola, cuyo texto es su descripción. */
   palabras: Palabra[];
   recorte: string | null;
 };
@@ -65,6 +69,7 @@ export type Accion =
   | { accion: "escribir" | "escribir_en_todas"; id: number; texto: string }
   | { accion: "aceptar" | "agregar_al_vocabulario"; id: number }
   | { accion: "separar_parrafo" | "unir_parrafo"; id: number }
+  | { accion: "cambiar_tipo"; id: number; tipo: TipoDeParrafo }
   | { accion: "aceptar_signos"; signo: Signo }
   | { accion: "reemplazar"; consulta: Consulta; elegidas: number[] }
   | { accion: "deshacer" | "rehacer" };
@@ -75,6 +80,15 @@ export type Detalle = {
   iguales: number;
   signos_iguales: number;
   empieza_parrafo: boolean;
+};
+
+/** Lo que conviene saber antes de exportar. */
+export type Resumen = {
+  dudas: number;
+  capitulos: string[];
+  notas_sueltas: number;
+  /** Si la portada es la foto de la primera página. */
+  cubierta: boolean;
 };
 
 export type Consulta = {

@@ -7,13 +7,13 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, bail};
 use image::RgbImage;
-use image::imageops::crop_imm;
 use serde::Serialize;
 use tauri::ipc::Channel;
 use tyto_nucleo::biblioteca::{Biblioteca, Ficha, IdLibro};
 use tyto_nucleo::busqueda::{Coincidencia, Consulta, buscar};
 use tyto_nucleo::disposicion::Tipo;
 use tyto_nucleo::dudas::Diccionario;
+use tyto_nucleo::edicion::{self, Capitulo, Edicion, Pieza, Portada};
 use tyto_nucleo::libro::{Libro, PaginaLeida};
 use tyto_nucleo::ocr::Caja;
 use tyto_nucleo::parrafos::{IdPalabra, Lugar};
@@ -102,6 +102,16 @@ struct LugarEnPantalla {
 pub struct Resultados {
     version: u64,
     coincidencias: Vec<Coincidencia>,
+}
+
+#[derive(Serialize)]
+pub struct Resumen {
+    dudas: usize,
+    capitulos: Vec<String>,
+    /// Notas sin una llamada en el texto.
+    notas_sueltas: usize,
+    /// Si la portada es la foto de la primera página.
+    cubierta: bool,
 }
 
 pub struct LibroAbierto {
@@ -322,17 +332,66 @@ impl LibroAbierto {
     }
 
     fn guardar_recortes(&self, hoja: usize, imagen: &RgbImage, leida: &PaginaLeida) -> Result<()> {
-        for bloque in leida.bloques.iter().filter(|b| b.tipo.es_recorte()) {
-            let Caja { x0, y0, x1, y1 } = bloque.caja;
-            let (x, y) = (x0.max(0.0) as u32, y0.max(0.0) as u32);
-            let recorte = crop_imm(imagen, x, y, (x1 - x0) as u32, (y1 - y0) as u32).to_image();
-            // Una zona fuera de la foto queda vacía y no se puede guardar.
-            if recorte.width() > 0 && recorte.height() > 0 {
-                let archivo = archivo_del_recorte(hoja, &bloque.caja, &self.carpeta);
-                fotos::guardar(&recorte, &archivo)?;
-            }
+        for (caja, recorte) in leida.recortes(imagen) {
+            fotos::guardar(&recorte, &archivo_del_recorte(hoja, &caja, &self.carpeta))?;
         }
         Ok(())
+    }
+
+    /// Lo que conviene saber antes de exportar. Sin `cubierta`, decide Tyto si la foto sirve.
+    pub fn resumen(&self, cubierta: Option<bool>) -> Resumen {
+        let cubierta = cubierta.unwrap_or_else(|| edicion::parece_portada(&self.vista));
+        let (capitulos, _) = self.capitulos(&self.portada(cubierta));
+        let piezas = capitulos.iter().flat_map(|c| &c.piezas);
+        Resumen {
+            notas_sueltas: piezas
+                .filter(|p| matches!(p, Pieza::NotaSuelta { .. }))
+                .count(),
+            capitulos: capitulos
+                .into_iter()
+                .map(|c| c.nombre)
+                .filter(|nombre| !nombre.is_empty())
+                .collect(),
+            dudas: self.dudas(),
+            cubierta,
+        }
+    }
+
+    /// El libro final, como está ahora mismo. Con `cubierta`, la portada es la primera foto.
+    pub fn edicion(&self, cubierta: bool) -> Result<Edicion> {
+        if self.vista.is_empty() {
+            bail!("Todavía no hay ninguna página leída");
+        }
+        let portada = self.portada(cubierta);
+        let (capitulos, imagenes) = self.capitulos(&portada);
+        let biblioteca = abrir(&self.biblioteca);
+        let ficha = biblioteca.ficha(self.id)?;
+        Ok(Edicion {
+            titulo: ficha.titulo,
+            autor: ficha.autor,
+            identificador: biblioteca.identificador(self.id)?,
+            portada,
+            capitulos,
+            imagenes,
+        })
+    }
+
+    fn portada(&self, cubierta: bool) -> Portada {
+        match cubierta {
+            true => Portada::Foto {
+                archivo: self.foto_de_la_hoja(0),
+            },
+            false => Portada::Letras,
+        }
+    }
+
+    fn capitulos(&self, portada: &Portada) -> (Vec<Capitulo>, Vec<PathBuf>) {
+        edicion::armar(
+            &self.vista,
+            portada,
+            |hoja| self.hojas.get(hoja).map_or(1.0, |(ancho, _)| *ancho),
+            |lugar| archivo_del_recorte(lugar.pagina, &lugar.caja, &self.carpeta),
+        )
     }
 }
 

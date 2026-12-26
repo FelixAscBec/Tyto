@@ -3,11 +3,13 @@
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, bail};
+use serde::Deserialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tyto_nucleo::biblioteca::{Ficha, IdLibro};
@@ -15,8 +17,9 @@ use tyto_nucleo::busqueda::Consulta;
 use tyto_nucleo::original::{abrir_foto, es_foto, es_pdf, ordenar_por_nombre};
 use tyto_nucleo::parrafos::IdPalabra;
 use tyto_nucleo::revision::{Accion, Detalle};
+use tyto_nucleo::{epub, impresion};
 
-use crate::abierto::{Aviso, LibroAbierto, Resultados};
+use crate::abierto::{Aviso, LibroAbierto, Resultados, Resumen};
 use crate::estado::{Estado, abrir, cargar_modelos};
 use crate::fotos;
 
@@ -287,6 +290,83 @@ pub fn buscar(estado: State<'_, Estado>, consulta: Consulta) -> Respuesta<Result
     estado
         .con_el_libro(|libro| Ok(libro.buscar(&consulta)))
         .map_err(explicar)
+}
+
+// Exportar
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Formato {
+    Epub,
+    Pdf,
+}
+
+#[tauri::command(async)]
+pub fn resumen(estado: State<'_, Estado>, cubierta: Option<bool>) -> Respuesta<Resumen> {
+    estado
+        .con_el_libro(|libro| Ok(libro.resumen(cubierta)))
+        .map_err(explicar)
+}
+
+/// Guarda el libro y devuelve la ruta en la que quedó.
+#[tauri::command(async)]
+pub fn exportar(
+    estado: State<'_, Estado>,
+    ruta: PathBuf,
+    formato: Formato,
+    cubierta: bool,
+) -> Respuesta<PathBuf> {
+    let exportar = || {
+        // Componer tarda: el libro queda libre mientras tanto para seguir leyendo y corrigiendo.
+        let edicion = estado.con_el_libro(|libro| libro.edicion(cubierta))?;
+        let (datos, extension) = match formato {
+            Formato::Epub => {
+                let mut destino = Cursor::new(Vec::new());
+                epub::escribir(&edicion, &impresion::portada(&edicion)?, &mut destino)?;
+                (destino.into_inner(), "epub")
+            }
+            Formato::Pdf => (impresion::pdf(&edicion)?, "pdf"),
+        };
+        let ruta = con_extension(ruta, extension);
+        guardar_completo(&ruta, &datos)
+            .with_context(|| format!("No se pudo guardar {}", ruta.display()))?;
+        Ok(ruta)
+    };
+    exportar().map_err(explicar)
+}
+
+/// En Linux el diálogo de guardar no agrega la extensión, así que tampoco avisó si ya existía.
+fn con_extension(ruta: PathBuf, extension: &str) -> PathBuf {
+    if ruta
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(extension))
+    {
+        return ruta;
+    }
+    let nombre = ruta.file_name().unwrap_or_default().to_string_lossy();
+    (1..)
+        .map(|n| match n {
+            1 => ruta.with_file_name(format!("{nombre}.{extension}")),
+            _ => ruta.with_file_name(format!("{nombre} ({n}).{extension}")),
+        })
+        .find(|ruta| !ruta.exists())
+        .unwrap_or(ruta)
+}
+
+/// Lo escribe aparte y luego lo pone en su lugar: si algo falla, el archivo anterior sigue intacto.
+fn guardar_completo(ruta: &Path, datos: &[u8]) -> Result<()> {
+    let nombre = ruta.file_name().unwrap_or_default().to_string_lossy();
+    let provisional = ruta.with_file_name(format!(".{nombre}.parcial"));
+    let guardado = fs::write(&provisional, datos).and_then(|()| fs::rename(&provisional, ruta));
+    if guardado.is_err() {
+        let _ = fs::remove_file(&provisional);
+    }
+    Ok(guardado?)
+}
+
+#[tauri::command(async)]
+pub fn mostrar_en_carpeta(ruta: PathBuf) -> Respuesta<()> {
+    tauri_plugin_opener::reveal_item_in_dir(ruta).map_err(|e| e.to_string())
 }
 
 /// Recuerda en qué palabra se quedó quien revisa.

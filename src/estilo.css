@@ -15,6 +15,7 @@
   /* Las fotos son claras aunque la ventana esté oscura. */
   --marca-en-foto: #6631d7;
   font-family: system-ui, sans-serif;
+  accent-color: var(--marca);
   color: var(--tinta);
   background: var(--fondo);
 }
@@ -206,10 +207,51 @@ dialog form {
   width: 340px;
 }
 
-dialog label {
+dialog label:not(.opcion) {
   display: grid;
   gap: 4px;
+}
+
+dialog form {
   font-size: 14px;
+}
+
+/* Exportar */
+
+#exportacion form {
+  width: 440px;
+}
+
+fieldset {
+  display: grid;
+  gap: 6px;
+  border: 0;
+  padding: 0;
+}
+
+legend {
+  padding: 0;
+  margin-bottom: 6px;
+}
+
+#capitulos {
+  max-height: 140px;
+  overflow-y: auto;
+  padding-left: 28px;
+  margin-top: 6px;
+  line-height: 1.5;
+}
+
+#avisos {
+  display: grid;
+  gap: 6px;
+  padding-left: 18px;
+  line-height: 1.4;
+}
+
+#avisos:empty,
+#exportado:empty {
+  display: none;
 }
 
 /* Ordenar fotos */
@@ -380,11 +422,20 @@ dialog label {
   line-height: 1.3;
   text-align: center;
   margin: 1.6em 0 0.8em;
+  /* Para que quepa el borde de la palabra elegida. */
+  padding-block: 5px;
 }
 
 #texto p {
   text-indent: 1.4em;
   overflow-wrap: break-word;
+}
+
+#texto .pie_de_foto {
+  font-size: 15px;
+  font-style: italic;
+  text-align: center;
+  text-indent: 0;
 }
 
 #texto .nota {
@@ -467,7 +518,8 @@ dialog label {
   line-height: 1.4;
 }
 
-input:not([type="checkbox"]) {
+input:not([type="checkbox"], [type="radio"]),
+select {
   min-width: 0;
   font: inherit;
   color: inherit;
@@ -553,10 +605,13 @@ input:not([type="checkbox"]) {
   gap: 4px;
 }
 
-#consulta .opcion {
+.opcion {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+#consulta .opcion {
   margin-right: 12px;
 }
 

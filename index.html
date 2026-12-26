@@ -45,6 +45,7 @@
         <progress id="barra" aria-label="Páginas leídas"></progress>
         <button id="pausa" type="button"></button>
         <button id="agregar-paginas" type="button">Agregar páginas</button>
+        <button id="exportar" class="principal" type="button">Exportar</button>
       </header>
 
       <section id="lado-texto" aria-label="Texto">
@@ -76,6 +77,16 @@
             <button id="parrafo" type="button"></button>
             <button id="quitar" type="button">Quitar</button>
           </div>
+          <label id="campo-tipo" class="opcion">
+            Este párrafo es
+            <select id="tipo">
+              <option value="texto">Texto</option>
+              <option value="titulo">Título de capítulo</option>
+              <option value="subtitulo">Subtítulo</option>
+              <option value="nota">Nota al pie</option>
+              <option value="pie_de_foto">Pie de foto</option>
+            </select>
+          </label>
         </form>
       </section>
 
@@ -113,6 +124,44 @@
         <div class="fila">
           <button class="principal" value="guardar">Guardar</button>
           <button value="cancelar" formnovalidate>Cancelar</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="exportacion" aria-labelledby="exportacion-titulo">
+      <form>
+        <h2 id="exportacion-titulo">Exportar el libro</h2>
+        <label>Título <input id="exportar-nombre" required /></label>
+        <label>Autor <input id="exportar-autor" /></label>
+        <fieldset>
+          <legend>Formato</legend>
+          <label class="opcion">
+            <input type="radio" name="formato" value="epub" checked /> EPUB, para el teléfono o un lector
+          </label>
+          <label class="opcion">
+            <input type="radio" name="formato" value="pdf" /> PDF, para imprimir o la computadora
+          </label>
+        </fieldset>
+        <fieldset>
+          <legend>Portada</legend>
+          <label class="opcion">
+            <input type="radio" name="portada" value="foto" /> La foto de la primera página
+          </label>
+          <label class="opcion">
+            <input type="radio" name="portada" value="letras" /> Una con el título y el autor
+          </label>
+        </fieldset>
+        <details>
+          <summary id="cuantos-capitulos"></summary>
+          <ol id="capitulos"></ol>
+        </details>
+        <ul id="avisos"></ul>
+        <p id="exportado" role="status"></p>
+        <div class="fila">
+          <button id="guardar-libro" class="principal" type="submit">Exportar</button>
+          <button id="revisar-dudas" type="button">Revisar las dudas</button>
+          <button id="mostrar-archivo" type="button">Mostrar en la carpeta</button>
+          <button id="cerrar-exportacion" type="button">Cerrar</button>
         </div>
       </form>
     </dialog>

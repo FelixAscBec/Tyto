@@ -270,17 +270,9 @@ fn separar_numero_de_pagina(trozo: Renglon, zonas: &[Zona]) -> Vec<Renglon> {
 
 /// Corrige lo que el modelo confunde más en libros.
 fn corregir_tipos(bloques: &mut [Bloque]) {
-    let altos = |tipo: Tipo| {
-        mediana(
-            bloques
-                .iter()
-                .filter(|b| b.tipo == tipo)
-                .flat_map(|b| b.renglones.iter().map(Renglon::alto)),
-        )
-    };
-    let normal = altos(Tipo::Texto);
     let ultimo = bloques.len().saturating_sub(1);
-    let mut hay_cuerpo = false;
+    // Letra de cada renglón de texto visto hasta ahora: las notas siempre van después.
+    let mut cuerpo: Vec<f32> = Vec::new();
     let mut en_notas = false;
     for (i, bloque) in bloques.iter_mut().enumerate() {
         let texto = bloque
@@ -295,16 +287,32 @@ fn corregir_tipos(bloques: &mut [Bloque]) {
         }
         if bloque.tipo == Tipo::Texto {
             // La letra de las notas es más chica y cada una empieza con su llamada.
-            let alto = mediana(bloque.renglones.iter().map(Renglon::alto));
-            let chica = alto < normal * 0.9;
-            if hay_cuerpo && (chica || en_notas) && (en_notas || empieza_con_llamada(&texto)) {
+            let normal = mediana(cuerpo.iter().copied());
+            let chica = ancho_de_letra(&bloque.renglones).is_some_and(|a| a < normal * 0.95);
+            let llamada = empieza_con_llamada(&texto);
+            if llamada && chica || en_notas && (llamada || chica) {
                 bloque.tipo = Tipo::Nota;
             } else {
-                hay_cuerpo = true;
+                let letras = |r| ancho_de_letra(std::slice::from_ref(r));
+                cuerpo.extend(bloque.renglones.iter().filter_map(letras));
             }
         }
         en_notas |= bloque.tipo == Tipo::Nota;
     }
+}
+
+/// Ancho promedio de una letra. Dice mejor que la altura si la letra es chica: la altura crece
+/// cuando el renglón está inclinado.
+fn ancho_de_letra(renglones: &[Renglon]) -> Option<f32> {
+    let (ancho, letras) = renglones
+        .iter()
+        .flat_map(|r| &r.palabras)
+        // Una letra sola mide lo que mide: «i» o «y» no dicen nada del tamaño.
+        .filter(|p| p.letras.len() > 1)
+        .fold((0.0, 0), |(ancho, letras), p| {
+            (ancho + p.caja.x1 - p.caja.x0, letras + p.letras.len())
+        });
+    (letras > 0).then_some(ancho / letras as f32)
 }
 
 fn es_numero_de_pagina(texto: &str) -> bool {
@@ -412,8 +420,9 @@ mod pruebas {
     #[test]
     fn reconoce_notas_por_su_llamada_y_su_letra_chica() {
         let mut nota = renglon("(14) Las Musas", 0.0, 100.0);
-        nota.esquinas[2].1 -= 6.0;
-        nota.esquinas[3].1 -= 6.0;
+        for palabra in &mut nota.palabras {
+            palabra.caja.x1 -= (palabra.caja.x1 - palabra.caja.x0) * 0.2;
+        }
         let bloques = repartir(
             vec![
                 renglon("de las Musas", 0.0, 0.0),

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "principal",
+  "description": "Lo que puede hacer la ventana de Tyto",
+  "windows": ["main"],
+  "permissions": ["core:default", "dialog:allow-open"]
+}

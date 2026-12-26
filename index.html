@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Tyto</title>
+    <link rel="stylesheet" href="/src/estilo.css" />
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <main id="inicio">
+      <h1>Tyto</h1>
+      <p>De las fotos de un libro a texto limpio, sin salir de tu computadora.</p>
+      <button id="elegir" class="principal" type="button">Elegir un PDF</button>
+      <p class="ayuda">También puedes soltar el archivo en esta ventana.</p>
+      <p id="error" role="alert" hidden></p>
+    </main>
+
+    <div id="lectura" hidden>
+      <header>
+        <button id="otro" type="button">Abrir otro PDF</button>
+        <h1 id="nombre"></h1>
+        <p id="avance" role="status"></p>
+        <progress id="barra" aria-label="Páginas leídas"></progress>
+        <button id="detener" type="button">Detener</button>
+      </header>
+      <section aria-labelledby="titulo-texto">
+        <h2 id="titulo-texto">Texto</h2>
+        <article id="texto" lang="es"></article>
+      </section>
+      <section aria-labelledby="titulo-paginas">
+        <h2 id="titulo-paginas">Páginas del PDF</h2>
+        <div id="paginas"></div>
+      </section>
+    </div>
+  </body>
+</html>

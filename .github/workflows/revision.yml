@@ -1,0 +1,92 @@
+name: Revisión
+
+on:
+  push:
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  nucleo:
+    name: Núcleo en ${{ matrix.sistema }}
+    runs-on: ${{ matrix.sistema }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        # 24.04 es la base más antigua posible en Linux: el ONNX Runtime ya compilado que
+        # descarga `ort` pide glibc 2.38, y Ubuntu 22.04 trae la 2.35.
+        sistema: [ubuntu-24.04, ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+            recursos/modelos
+            recursos/diccionario
+          key: nucleo-${{ matrix.sistema }}-${{ hashFiles('Cargo.lock', 'recursos/descargar.sh') }}
+      - name: Instalar Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+      - name: Bajar los modelos
+        run: recursos/descargar.sh
+      - name: Revisar el código
+        run: |
+          cargo fmt --all --check
+          cargo clippy --release --all-targets -- -D warnings
+          cargo test --release
+      - name: Leer las páginas de muestra
+        run: cargo run --release -p tyto-fase0 -- humo
+
+  app:
+    name: App en ${{ matrix.sistema }}
+    runs-on: ${{ matrix.sistema }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        sistema: [ubuntu-24.04, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+            recursos/modelos
+            recursos/diccionario
+          key: app-${{ matrix.sistema }}-${{ hashFiles('Cargo.lock', 'recursos/descargar.sh') }}
+      - name: Instalar Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+      - name: Instalar las bibliotecas de ventanas
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libxdo-dev libssl-dev
+      - name: Bajar los modelos
+        run: recursos/descargar.sh
+      - name: Construir la app
+        run: |
+          npm ci
+          npx tauri build --debug --no-bundle
+          cargo clippy -p tyto -- -D warnings

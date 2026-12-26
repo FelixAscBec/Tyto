@@ -144,7 +144,7 @@ fn main() -> Result<()> {
             paginas,
             salida,
         } => libro(&opciones, origen, *desde, *paginas, salida),
-        Orden::Parrafos { carpeta } => parrafos(&opciones, carpeta),
+        Orden::Parrafos { carpeta } => parrafos(&opciones, carpeta).map(|_| ()),
         Orden::Umbral { mediciones } => umbral(mediciones),
         Orden::Degradar { limpias, salida } => simular(limpias, salida),
         Orden::Humo { muestra, maximo } => {
@@ -156,8 +156,12 @@ fn main() -> Result<()> {
             if error > *maximo {
                 bail!("error de {error:.2} %, el máximo es {maximo:.2} %");
             }
+            println!();
+            if !parrafos(&opciones, muestra)? {
+                bail!("los párrafos de la muestra no salieron como se espera");
+            }
             println!(
-                "\nEl OCR funciona en {} {}",
+                "\nLa lectura funciona en {} {}",
                 std::env::consts::OS,
                 std::env::consts::ARCH
             );
@@ -525,7 +529,9 @@ fn nombre_del_tipo(tipo: Tipo) -> String {
 }
 
 /// Un párrafo está bien si tiene el mismo tipo y empieza y termina donde debe.
-fn parrafos(opciones: &Opciones, carpeta: &Path) -> Result<()> {
+///
+/// Devuelve si todos salieron bien.
+fn parrafos(opciones: &Opciones, carpeta: &Path) -> Result<bool> {
     let lector = LectorDeLibros::abrir(&opciones.recursos, Ajustes::default())?;
     println!(
         "{:<20} {:>8} {:>8} {:>8}",
@@ -542,7 +548,9 @@ fn parrafos(opciones: &Opciones, carpeta: &Path) -> Result<()> {
             libro.agregar(pagina.bloques, &lector.diccionario);
         }
         let leido = escribir(libro.parrafos());
-        fs::write(ruta.with_extension("leido.txt"), &leido)?;
+        let salida = Path::new("fase0/resultados/parrafos");
+        fs::create_dir_all(salida)?;
+        fs::write(salida.join(format!("{}.txt", nombre(&ruta))), &leido)?;
         let esperado = fs::read_to_string(esperado)?;
         let leidos: Vec<&str> = leido.lines().collect();
         // Se toleran los errores del OCR: aquí solo importa dónde se corta.
@@ -553,7 +561,8 @@ fn parrafos(opciones: &Opciones, carpeta: &Path) -> Result<()> {
                     let (tipo, texto) = e.split_once("] ").unwrap_or_default();
                     let (otro_tipo, otro) = l.split_once("] ").unwrap_or_default();
                     let r = comparar_letras(texto, otro);
-                    tipo == otro_tipo && porcentaje(r.errores, r.total) < 5.0
+                    // En una línea corta, dos letras mal ya pasan del 5 %.
+                    tipo == otro_tipo && (r.errores <= 3 || porcentaje(r.errores, r.total) < 5.0)
                 })
             })
             .count();
@@ -568,7 +577,7 @@ fn parrafos(opciones: &Opciones, carpeta: &Path) -> Result<()> {
         de_mas += leidos.len() - aciertos;
     }
     println!("{:<20} {bien:>8} {esperados:>8} {de_mas:>8}", "TOTAL");
-    Ok(())
+    Ok(bien == esperados && de_mas == 0)
 }
 
 fn simular(limpias: &Path, salida: &Path) -> Result<()> {

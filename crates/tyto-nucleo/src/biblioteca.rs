@@ -15,16 +15,16 @@ use flate2::write::DeflateEncoder;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
-use crate::disposicion::Bloque;
+use crate::disposicion::{Bloque, Tipo};
 use crate::libro::PaginaLeida;
 use crate::original::Original;
 use crate::parrafos::IdPalabra;
 use crate::revision::{Correccion, Guardable, Revision};
 
-/// Aumenta cuando cambian las tablas, para poder actualizar las bibliotecas que ya existen.
-const VERSION: i64 = 1;
-
-const TABLAS: &str = "
+/// Lo que hizo cada versión con las tablas. Una biblioteca nueva pasa por todas, y a una vieja le
+/// faltan solo las últimas: una versión publicada no se cambia, se agrega otra.
+const VERSIONES: [&str; 2] = [
+    "
     CREATE TABLE libro (
         -- AUTOINCREMENT: un número borrado no se repite, y su carpeta tampoco.
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -76,7 +76,15 @@ const TABLAS: &str = "
         palabra TEXT NOT NULL,
         PRIMARY KEY (libro, palabra)
     ) WITHOUT ROWID;
-";
+    ",
+    "
+    -- Qué es el párrafo que empieza en esta palabra: título, nota…
+    ALTER TABLE correccion ADD COLUMN tipo TEXT;
+    -- Para que un lector de libros reconozca el mismo libro si se exporta otra vez.
+    ALTER TABLE libro ADD COLUMN identificador TEXT NOT NULL DEFAULT '';
+    UPDATE libro SET identificador = lower(hex(randomblob(16)));
+    ",
+];
 
 pub struct Biblioteca {
     base: Connection,
@@ -131,16 +139,16 @@ impl Biblioteca {
         // WAL: si la app se cierra de golpe, queda lo último que se guardó completo.
         base.pragma_update(None, "journal_mode", "wal")?;
         base.pragma_update(None, "foreign_keys", true)?;
-        let version: i64 = base.pragma_query_value(None, "user_version", |f| f.get(0))?;
-        match version {
-            0 => {
-                base.execute_batch(&format!(
-                    "BEGIN; {TABLAS} PRAGMA user_version = {VERSION}; COMMIT;"
-                ))
-                .context("No se pudo preparar la biblioteca")?;
-            }
-            VERSION => {}
-            _ => bail!("Esta biblioteca es de una versión más nueva de Tyto. Actualiza la app."),
+        let version: usize = base.pragma_query_value(None, "user_version", |f| f.get(0))?;
+        let Some(pendientes) = VERSIONES.get(version..) else {
+            bail!("Esta biblioteca es de una versión más nueva de Tyto. Actualiza la app.");
+        };
+        for (i, tablas) in pendientes.iter().enumerate() {
+            let nueva = version + i + 1;
+            base.execute_batch(&format!(
+                "BEGIN; {tablas} PRAGMA user_version = {nueva}; COMMIT;"
+            ))
+            .context("No se pudo preparar la biblioteca")?;
         }
         Ok(Self {
             base,
@@ -214,7 +222,8 @@ impl Biblioteca {
         let carpetas = self.carpeta.join("libros");
         let transaccion = self.base.transaction()?;
         transaccion.execute(
-            "INSERT INTO libro (titulo, tiene_pdf, paginas, abierto) VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO libro (titulo, tiene_pdf, paginas, abierto, identificador)
+             VALUES (?1, ?2, ?3, ?4, lower(hex(randomblob(16))))",
             params![titulo, tiene_pdf, paginas, ahora()],
         )?;
         let id = IdLibro(transaccion.last_insert_rowid());
@@ -257,6 +266,18 @@ impl Biblioteca {
         )?;
         transaccion.commit()?;
         Ok(())
+    }
+
+    /// Un número que no cambia aunque cambien el título o el autor.
+    pub fn identificador(&self, id: IdLibro) -> Result<String> {
+        self.base
+            .query_row(
+                "SELECT identificador FROM libro WHERE id = ?1",
+                [id.0],
+                |f| f.get(0),
+            )
+            .optional()?
+            .context("Ese libro ya no está en la biblioteca")
     }
 
     pub fn cambiar_ficha(&self, id: IdLibro, titulo: &str, autor: &str) -> Result<()> {
@@ -364,7 +385,7 @@ impl Biblioteca {
             .collect::<Result<_, _>>()?;
 
         let mut consulta = self.base.prepare(
-            "SELECT palabra, texto, revisada, empieza_parrafo FROM correccion WHERE libro = ?1",
+            "SELECT palabra, texto, revisada, empieza_parrafo, tipo FROM correccion WHERE libro = ?1",
         )?;
         let correcciones: Vec<(IdPalabra, Correccion)> = consulta
             .query_map([id.0], |fila| {
@@ -372,6 +393,9 @@ impl Biblioteca {
                     texto: fila.get(1)?,
                     revisada: fila.get(2)?,
                     empieza_parrafo: fila.get(3)?,
+                    tipo: fila
+                        .get::<_, Option<String>>(4)?
+                        .and_then(|nombre| Tipo::de_nombre(&nombre)),
                 };
                 Ok((IdPalabra::de_numero(fila.get(0)?), correccion))
             })?
@@ -447,14 +471,17 @@ impl Biblioteca {
             match correccion {
                 Some(c) => transaccion
                     .prepare_cached(
-                        "INSERT OR REPLACE INTO correccion VALUES (?1, ?2, ?3, ?4, ?5)",
+                        "INSERT OR REPLACE INTO correccion
+                         (libro, palabra, texto, revisada, empieza_parrafo, tipo)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                     )?
                     .execute(params![
                         id.0,
                         palabra.numero(),
                         c.texto,
                         c.revisada,
-                        c.empieza_parrafo
+                        c.empieza_parrafo,
+                        c.tipo.map(Tipo::nombre),
                     ])?,
                 None => transaccion
                     .prepare_cached("DELETE FROM correccion WHERE libro = ?1 AND palabra = ?2")?
@@ -576,7 +603,6 @@ fn descomprimir(datos: &[u8]) -> Result<Vec<Bloque>> {
 #[cfg(test)]
 mod pruebas {
     use super::*;
-    use crate::disposicion::Tipo;
     use crate::dudas::pruebas::diccionario;
     use crate::libro::Libro;
     use crate::ocr::pruebas::renglon;
@@ -679,6 +705,50 @@ mod pruebas {
         assert!(guardado.lugar.is_some());
         assert_eq!(textos(guardado), ["dijo montaña."]);
         assert_eq!(b.original(id).unwrap().paginas(), 3);
+    }
+
+    #[test]
+    fn actualiza_una_biblioteca_vieja_sin_perder_nada() {
+        let t = Temporal::nueva("vieja");
+        let carpeta = t.0.join("biblioteca");
+        fs::create_dir_all(&carpeta).unwrap();
+        let base = Connection::open(carpeta.join("biblioteca.sqlite")).unwrap();
+        base.execute_batch(&format!(
+            "{} PRAGMA user_version = 1;
+             INSERT INTO libro (titulo, tiene_pdf, paginas, abierto) VALUES ('Viejo', 0, 1, 0);
+             INSERT INTO correccion VALUES (1, 7, 'montaña', 1, NULL);",
+            VERSIONES[0]
+        ))
+        .unwrap();
+        drop(base);
+        let b = t.biblioteca();
+        let ficha = &b.fichas().unwrap()[0];
+        assert_eq!((ficha.titulo.as_str(), ficha.corregidas), ("Viejo", 1));
+        assert_eq!(b.identificador(ficha.id).unwrap().len(), 32);
+        assert!(b.retomar(ficha.id).is_ok());
+    }
+
+    #[test]
+    fn recuerda_que_un_parrafo_es_titulo() {
+        let t = Temporal::nueva("tipo");
+        let mut b = t.biblioteca();
+        let id = b.crear_de_fotos("Prueba", &[t.foto("1.png")]).unwrap();
+        b.guardar_pagina(id, 1, 0, &[&pagina("Primera noche")])
+            .unwrap();
+        let ver = |guardado: &LibroGuardado| {
+            let mut libro = Libro::default();
+            libro.agregar(guardado.hojas[0].leida.bloques.clone(), &diccionario());
+            guardado.revision.ver(libro.parrafos(), &diccionario())
+        };
+        let mut guardado = b.retomar(id).unwrap();
+        let vista = ver(&guardado);
+        let cambio = Accion::CambiarTipo {
+            id: vista[0].palabras[1].id,
+            tipo: Tipo::Titulo,
+        };
+        let cambios = guardado.revision.aplicar(cambio, &vista);
+        b.guardar_revision(id, &cambios, 0).unwrap();
+        assert_eq!(ver(&b.retomar(id).unwrap())[0].tipo, Tipo::Titulo);
     }
 
     #[test]
@@ -786,7 +856,7 @@ mod pruebas {
         let t = Temporal::nueva("version");
         t.biblioteca()
             .base
-            .pragma_update(None, "user_version", VERSION + 1)
+            .pragma_update(None, "user_version", VERSIONES.len() + 1)
             .unwrap();
         assert!(Biblioteca::abrir(&t.0.join("biblioteca")).is_err());
     }

@@ -11,6 +11,10 @@ use crate::ocr::{Caja, Letra, Palabra, Renglon};
 #[serde(transparent)]
 pub struct IdPalabra(u64);
 
+/// Las imágenes y las tablas también tienen número, a partir de este, para poder quitarlas o
+/// describirlas como si fueran una palabra. Ninguna página llega a tantas palabras.
+pub const PRIMER_RECORTE: usize = 90_000;
+
 impl IdPalabra {
     fn nuevo(pagina: usize, orden: usize) -> Self {
         // Cabe en los números de JavaScript, que son exactos hasta 2^53.
@@ -83,12 +87,31 @@ impl Parrafo {
         self.palabras.last().is_none_or(|p| termina_frase(&p.texto))
     }
 
+    /// El recorte de una imagen o una tabla: una sola palabra sin texto.
+    fn recorte(bloque: &Bloque, pagina: usize, orden: usize) -> Self {
+        let lugar = Lugar {
+            pagina,
+            caja: bloque.caja,
+        };
+        Self {
+            tipo: bloque.tipo,
+            palabras: vec![PalabraDelLibro {
+                id: IdPalabra::nuevo(pagina, orden),
+                texto: String::new(),
+                letras: Vec::new(),
+                lugares: vec![lugar],
+            }],
+            lugar,
+            renglon_lleno: false,
+        }
+    }
+
     /// Si `siguiente`, el primer bloque de otra página, es la continuación de este párrafo.
     pub fn sigue_en(&self, siguiente: &Bloque, el_libro_usa_sangria: bool) -> bool {
         let Some(primera) = siguiente.renglones.first().map(Renglon::texto) else {
             return false;
         };
-        if self.tipo != siguiente.tipo {
+        if self.tipo != siguiente.tipo || !matches!(self.tipo, Tipo::Texto | Tipo::Nota) {
             return false;
         }
         if self.tipo == Tipo::Nota {
@@ -180,7 +203,8 @@ impl PalabraDelLibro {
 
 /// Arma los párrafos de un bloque. El modelo a veces junta varios en una sola zona.
 ///
-/// `orden` es el lugar en la página de la primera palabra del bloque.
+/// `orden` es el lugar en la página de la primera palabra del bloque. En un recorte, cuenta desde
+/// [`PRIMER_RECORTE`].
 pub fn armar(
     bloque: &Bloque,
     pagina: usize,
@@ -207,15 +231,7 @@ pub fn armar(
         parrafo
     };
     if bloque.tipo.es_recorte() {
-        return vec![Parrafo {
-            tipo: bloque.tipo,
-            palabras: Vec::new(),
-            lugar: Lugar {
-                pagina,
-                caja: bloque.caja,
-            },
-            renglon_lleno: false,
-        }];
+        return vec![Parrafo::recorte(bloque, pagina, orden)];
     }
     let mut parrafos = Vec::new();
     let mut desde = 0;

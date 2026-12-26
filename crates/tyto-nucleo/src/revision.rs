@@ -21,6 +21,8 @@ const REPETICIONES_DE_UN_NOMBRE: usize = 3;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ParrafoRevisado {
+    /// La palabra con la que empezaba, aunque ya se haya quitado.
+    pub id: IdPalabra,
     pub tipo: Tipo,
     pub lugar: Lugar,
     pub palabras: Vec<PalabraRevisada>,
@@ -84,6 +86,11 @@ pub enum Accion {
     UnirParrafo {
         id: IdPalabra,
     },
+    /// Dice qué es el párrafo de esta palabra: título, texto, nota…
+    CambiarTipo {
+        id: IdPalabra,
+        tipo: Tipo,
+    },
     Reemplazar {
         consulta: Consulta,
         elegidas: Vec<usize>,
@@ -93,7 +100,7 @@ pub enum Accion {
 }
 
 /// Lo que hace falta para decidir sobre una palabra.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Detalle {
     /// Lo que leyó el OCR, si ya se cambió.
     pub original: Option<String>,
@@ -111,6 +118,8 @@ pub struct Correccion {
     pub revisada: bool,
     /// Si empieza párrafo, cuando no es lo que decidió Tyto.
     pub empieza_parrafo: Option<bool>,
+    /// Qué es el párrafo que empieza en esta palabra, cuando no es lo que decidió Tyto.
+    pub tipo: Option<Tipo>,
 }
 
 /// Cómo quedó lo que tocó una acción. `None` es que la palabra volvió a como la leyó el OCR.
@@ -164,7 +173,8 @@ impl Revision {
         let conocida =
             |texto: &str| diccionario.reconoce(texto) || self.vocabulario.contains(&clave(texto));
         let mut veces: HashMap<String, usize> = HashMap::new();
-        for (_, texto) in armados.iter().flat_map(|p| &p.palabras) {
+        let de_texto = |p: &&Armado| !p.tipo.es_recorte();
+        for (_, texto) in armados.iter().filter(de_texto).flat_map(|p| &p.palabras) {
             if !conocida(texto) {
                 *veces.entry(clave(texto)).or_default() += 1;
             }
@@ -183,19 +193,21 @@ impl Revision {
                     .zip(proponer(&textos))
                     .map(|((palabra, texto), propuesta)| {
                         let correccion = self.correcciones.get(&palabra.id);
-                        let duda = if correccion.is_some_and(|c| c.revisada) {
-                            None
-                        } else {
-                            // Con el signo puesto, «iMamá!» ya es una palabra conocida.
-                            let corregida = propuesta.as_ref().map_or(texto, |p| &p.texto);
-                            if !conocida(corregida) && !es_nombre(palabra, texto) {
-                                Some(Duda::Desconocida)
-                            } else if let Some(propuesta) = propuesta {
-                                Some(Duda::Signo(propuesta))
+                        // El texto de una imagen es su descripción, no algo que se haya leído.
+                        let duda =
+                            if armado.tipo.es_recorte() || correccion.is_some_and(|c| c.revisada) {
+                                None
                             } else {
-                                letras_dudosas(palabra)
-                            }
-                        };
+                                // Con el signo puesto, «iMamá!» ya es una palabra conocida.
+                                let corregida = propuesta.as_ref().map_or(texto, |p| &p.texto);
+                                if !conocida(corregida) && !es_nombre(palabra, texto) {
+                                    Some(Duda::Desconocida)
+                                } else if let Some(propuesta) = propuesta {
+                                    Some(Duda::Signo(propuesta))
+                                } else {
+                                    letras_dudosas(palabra)
+                                }
+                            };
                         PalabraRevisada {
                             id: palabra.id,
                             texto: texto.clone(),
@@ -205,6 +217,7 @@ impl Revision {
                     })
                     .collect();
                 ParrafoRevisado {
+                    id: armado.id,
                     tipo: armado.tipo,
                     lugar: armado.lugar,
                     palabras,
@@ -217,29 +230,37 @@ impl Revision {
     fn armar<'a>(&self, parrafos: &'a [Parrafo]) -> Vec<Armado<'a>> {
         let mut armados: Vec<Armado> = Vec::new();
         for parrafo in parrafos {
-            let vacio = || Armado {
-                tipo: parrafo.tipo,
+            let Some(primera) = parrafo.palabras.first() else {
+                continue;
+            };
+            let tipo_elegido = |id| self.correcciones.get(&id).and_then(|c| c.tipo);
+            let mut actual = Armado {
+                id: primera.id,
+                tipo: tipo_elegido(primera.id).unwrap_or(parrafo.tipo),
                 lugar: parrafo.lugar,
                 palabras: Vec::new(),
             };
-            let mut actual = vacio();
             // Al unir, lo que sigue va al final de un párrafo que ya se guardó.
             let mut unido: Option<usize> = None;
             for (i, palabra) in parrafo.palabras.iter().enumerate() {
                 let correccion = self.correcciones.get(&palabra.id);
                 match correccion.and_then(|c| c.empieza_parrafo) {
                     Some(true) if i > 0 => {
-                        armados.extend(
-                            (!actual.palabras.is_empty())
-                                .then(|| mem::replace(&mut actual, vacio())),
-                        );
-                        if let Some(lugar) = palabra.lugares.first() {
-                            actual.lugar = *lugar;
+                        // Lo que se separa sigue siendo lo que era, salvo que se diga otra cosa.
+                        let siguiente = Armado {
+                            id: palabra.id,
+                            tipo: tipo_elegido(palabra.id).unwrap_or(actual.tipo),
+                            lugar: palabra.lugares.first().copied().unwrap_or(actual.lugar),
+                            palabras: Vec::new(),
+                        };
+                        let anterior = mem::replace(&mut actual, siguiente);
+                        if !anterior.palabras.is_empty() {
+                            armados.push(anterior);
                         }
                         unido = None;
                     }
                     Some(false) if i == 0 => {
-                        unido = armados.iter().rposition(|a| a.tipo == parrafo.tipo);
+                        unido = armados.iter().rposition(|a| a.tipo == actual.tipo);
                     }
                     _ => {}
                 }
@@ -253,8 +274,8 @@ impl Revision {
                     None => actual.palabras.push((palabra, texto)),
                 }
             }
-            // Un párrafo sin palabras desaparece, salvo que sea una imagen.
-            if parrafo.palabras.is_empty() || !actual.palabras.is_empty() {
+            // Un párrafo al que se le quitaron todas las palabras desaparece.
+            if !actual.palabras.is_empty() {
                 armados.push(actual);
             }
         }
@@ -308,6 +329,13 @@ impl Revision {
             Accion::UnirParrafo { id } => {
                 self.cambiar(id, |c| c.empieza_parrafo = Some(false)).into()
             }
+            Accion::CambiarTipo { id, tipo } => vista
+                .iter()
+                .find(|p| p.palabras.iter().any(|p| p.id == id))
+                .filter(|p| !p.tipo.es_recorte() && p.tipo != tipo)
+                .filter(|_| Tipo::de_nombre(tipo.nombre()).is_some())
+                .map(|p| self.cambiar(p.id, |c| c.tipo = Some(tipo)).into())
+                .unwrap_or_default(),
             Accion::Reemplazar { consulta, elegidas } => {
                 self.escribir(reemplazar(vista, &consulta, &elegidas))
             }
@@ -399,7 +427,14 @@ impl Revision {
         vista: &[ParrafoRevisado],
         diccionario: &Diccionario,
     ) -> Option<Detalle> {
-        let actual = buscar_palabra(vista, id)?;
+        let parrafo = vista
+            .iter()
+            .find(|p| p.palabras.iter().any(|p| p.id == id))?;
+        let actual = parrafo.palabras.iter().find(|p| p.id == id)?;
+        if parrafo.tipo.es_recorte() {
+            // Una imagen no se leyó: no hay nada que sugerir.
+            return Some(Detalle::default());
+        }
         let original = parrafos
             .iter()
             .flat_map(|p| &p.palabras)
@@ -428,9 +463,7 @@ impl Revision {
                 .filter(|p| !clave_actual.is_empty() && clave(&p.texto) == clave_actual)
                 .count(),
             signos_iguales,
-            empieza_parrafo: vista
-                .iter()
-                .any(|p| p.palabras.first().is_some_and(|p| p.id == id)),
+            empieza_parrafo: parrafo.palabras.first().is_some_and(|p| p.id == id),
         })
     }
 }
@@ -445,6 +478,7 @@ impl From<(IdPalabra, Option<Correccion>)> for Paso {
 }
 
 struct Armado<'a> {
+    id: IdPalabra,
     tipo: Tipo,
     lugar: Lugar,
     palabras: Vec<(&'a PalabraDelLibro, String)>,

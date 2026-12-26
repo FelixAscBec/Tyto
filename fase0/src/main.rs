@@ -20,12 +20,14 @@ use tyto_nucleo::disposicion::Tipo;
 use tyto_nucleo::dudas::{
     Diccionario, LETRA_DUDOSA, LETRA_OMITIDA, SEGURA, formas_completas, sin_puntuacion,
 };
+use tyto_nucleo::edicion::{self, Edicion, Pieza, Portada};
 use tyto_nucleo::libro::{LectorDeLibros, Libro};
-use tyto_nucleo::ocr::{Ajustes, Lector, Renglon, renglones_perdidos};
+use tyto_nucleo::ocr::{Ajustes, Caja, Lector, Renglon, renglones_perdidos};
 use tyto_nucleo::original::{abrir_foto, es_foto, ordenar_por_nombre};
 use tyto_nucleo::parrafos::Parrafo;
 use tyto_nucleo::pdf::ArchivoPdf;
 use tyto_nucleo::revision::{Duda, Revision};
+use tyto_nucleo::{epub, impresion};
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -65,6 +67,16 @@ enum Orden {
         #[arg(long)]
         paginas: Option<usize>,
         #[arg(long, default_value = "fase0/resultados/libro.txt")]
+        salida: PathBuf,
+        /// Guarda también el EPUB y el PDF, junto al texto.
+        #[arg(long)]
+        exportar: bool,
+    },
+    /// Hace el EPUB y el PDF de un libro ya armado, para revisar cómo quedan.
+    Exportar {
+        #[arg(default_value = "fase0/muestra/edicion.json")]
+        edicion: PathBuf,
+        #[arg(long, default_value = "fase0/resultados/muestra")]
         salida: PathBuf,
     },
     /// Compara los párrafos de cada foto con los correctos: `foto.jpg` junto a `foto.parrafos.txt`.
@@ -147,7 +159,16 @@ fn main() -> Result<()> {
             desde,
             paginas,
             salida,
-        } => libro(&opciones, origen, *desde, *paginas, salida),
+            exportar,
+        } => libro(&opciones, origen, *desde, *paginas, salida, *exportar),
+        Orden::Exportar { edicion, salida } => {
+            let mut libro: Edicion = serde_json::from_str(&fs::read_to_string(edicion)?)?;
+            let carpeta = edicion.parent().unwrap_or(Path::new(""));
+            for imagen in &mut libro.imagenes {
+                *imagen = carpeta.join(&*imagen);
+            }
+            exportar(&libro, salida)
+        }
         Orden::Parrafos { carpeta } => parrafos(&opciones, carpeta).map(|_| ()),
         Orden::Revision { carpeta } => revision(&opciones, carpeta),
         Orden::Umbral { mediciones } => umbral(mediciones),
@@ -465,13 +486,28 @@ fn libro(
     desde: usize,
     cuantas: Option<usize>,
     salida: &Path,
+    con_archivos: bool,
 ) -> Result<()> {
     let (lector, diccionario) = abrir(opciones)?;
     let mut libro = Libro::default();
+    let mut anchos: Vec<f32> = Vec::new();
+    let recortes = salida.with_extension("imagenes");
+    let archivo = |hoja: usize, caja: &Caja| {
+        recortes.join(format!("{hoja}-{:.0}-{:.0}.jpg", caja.x0, caja.y0))
+    };
+    if con_archivos {
+        fs::create_dir_all(&recortes)?;
+    }
     let mut leer = |titulo: String, foto: RgbImage| -> Result<()> {
         let inicio = Instant::now();
         let antes = libro.parrafos().len();
-        for (_, pagina) in lector.leer(foto)? {
+        for (imagen, pagina) in lector.leer(foto)? {
+            if con_archivos {
+                for (caja, recorte) in pagina.recortes(&imagen) {
+                    recorte.save(archivo(anchos.len(), &caja))?;
+                }
+            }
+            anchos.push(pagina.ancho as f32);
             let tipos: Vec<String> = pagina
                 .bloques
                 .iter()
@@ -529,6 +565,59 @@ fn libro(
         cuenta(|d| matches!(d, Duda::Desconocida)),
         cuenta(|d| matches!(d, Duda::Letras { .. })),
         cuenta(|d| matches!(d, Duda::Signo(_))),
+    );
+
+    let (capitulos, imagenes) = edicion::armar(
+        &vista,
+        &Portada::Letras,
+        |hoja| anchos[hoja],
+        |lugar| archivo(lugar.pagina, &lugar.caja),
+    );
+    let notas = vista.iter().filter(|p| p.tipo == Tipo::Nota).count();
+    let sueltas = capitulos
+        .iter()
+        .flat_map(|c| &c.piezas)
+        .filter(|p| matches!(p, Pieza::NotaSuelta { .. }))
+        .count();
+    println!(
+        "{} capítulos con título, {} imágenes y {notas} párrafos de notas: {sueltas} notas sin su llamada",
+        capitulos.iter().filter(|c| !c.titulo.is_empty()).count(),
+        imagenes.len(),
+    );
+    if con_archivos {
+        let edicion = Edicion {
+            titulo: "Prueba".to_string(),
+            autor: String::new(),
+            identificador: "0".repeat(32),
+            portada: Portada::Letras,
+            capitulos,
+            imagenes,
+        };
+        exportar(&edicion, salida)?;
+    }
+    Ok(())
+}
+
+fn exportar(edicion: &Edicion, salida: &Path) -> Result<()> {
+    if let Some(carpeta) = salida.parent() {
+        fs::create_dir_all(carpeta)?;
+    }
+    let inicio = Instant::now();
+    let archivo = salida.with_extension("epub");
+    let portada = impresion::portada(edicion)?;
+    epub::escribir(edicion, &portada, fs::File::create(&archivo)?)?;
+    println!(
+        "{} en {:.1} s",
+        archivo.display(),
+        inicio.elapsed().as_secs_f64()
+    );
+    let inicio = Instant::now();
+    let archivo = salida.with_extension("pdf");
+    fs::write(&archivo, impresion::pdf(edicion)?)?;
+    println!(
+        "{} en {:.1} s",
+        archivo.display(),
+        inicio.elapsed().as_secs_f64()
     );
     Ok(())
 }

@@ -126,6 +126,10 @@ fn lugares(parrafos: &[ParrafoRevisado], consulta: &Consulta) -> Vec<Lugar> {
     }
     let mut lugares = Vec::new();
     for (parrafo, contenido) in parrafos.iter().enumerate() {
+        // La descripción de una imagen no es texto del libro.
+        if contenido.tipo.es_recorte() {
+            continue;
+        }
         let letras: Vec<char> = contenido.texto().chars().map(plegar).collect();
         let mut i = 0;
         while i + buscado.len() <= letras.len() {

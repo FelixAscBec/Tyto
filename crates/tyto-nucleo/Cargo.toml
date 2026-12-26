@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 clap = { version = "4", features = ["derive"], optional = true }
+comemo = "0.5"
 flate2 = "1"
 hayro = "0.10"
 heif-oxide = "0.4"
@@ -20,6 +21,13 @@ rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"] }
 serde.workspace = true
 serde_json.workspace = true
 spellbook = "0.4"
+time = { version = "0.3", default-features = false, features = ["std", "formatting"] }
+typst = "0.15"
+typst-assets = { version = "0.15", features = ["fonts"] }
+typst-layout = "0.15"
+typst-pdf = "0.15"
+typst-render = "0.15"
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }
 
 [features]
 # Permite usar los ajustes de lectura como opciones de la línea de comandos.

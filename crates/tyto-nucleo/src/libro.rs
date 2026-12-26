@@ -5,12 +5,13 @@ use std::path::Path;
 
 use anyhow::Result;
 use image::RgbImage;
+use image::imageops::crop_imm;
 use serde::{Deserialize, Serialize};
 
 use crate::disposicion::{Bloque, Disposicion, Tipo, repartir};
-use crate::dudas::Diccionario;
-use crate::ocr::{Ajustes, Lector, renglones_perdidos};
-use crate::parrafos::{Parrafo, armar, contar_palabras, contar_sangrias};
+use crate::dudas::{Diccionario, sin_puntuacion};
+use crate::ocr::{Ajustes, Caja, Lector, renglones_perdidos};
+use crate::parrafos::{PRIMER_RECORTE, Parrafo, armar, contar_palabras, contar_sangrias};
 
 /// Todo lo necesario para leer una foto. Cargarlo tarda, así que se usa el mismo para todo el libro.
 pub struct LectorDeLibros {
@@ -25,6 +26,23 @@ pub struct PaginaLeida {
     pub bloques: Vec<Bloque>,
     /// Huecos donde parece faltar un renglón.
     pub renglones_perdidos: usize,
+}
+
+impl PaginaLeida {
+    /// Lo que entra al libro como imagen, con su lugar en la página.
+    pub fn recortes(&self, pagina: &RgbImage) -> Vec<(Caja, RgbImage)> {
+        let de_imagen = self.bloques.iter().filter(|b| b.tipo.es_recorte());
+        de_imagen
+            .map(|bloque| {
+                let Caja { x0, y0, x1, y1 } = bloque.caja;
+                let (x, y) = (x0.max(0.0) as u32, y0.max(0.0) as u32);
+                let recorte = crop_imm(pagina, x, y, (x1 - x0) as u32, (y1 - y0) as u32);
+                (bloque.caja, recorte.to_image())
+            })
+            // Una zona fuera de la foto queda vacía.
+            .filter(|(_, recorte)| recorte.width() > 0 && recorte.height() > 0)
+            .collect()
+    }
 }
 
 impl LectorDeLibros {
@@ -107,15 +125,23 @@ impl Libro {
         let mut cambio = inicio;
         let mut vistos: Vec<Tipo> = Vec::new();
         let mut siguiente = 0;
+        let mut recortes = PRIMER_RECORTE..;
         for bloque in bloques {
             // Se cuentan también las del encabezado, para que el número de cada palabra no cambie
             // si más adelante se descubre que lo era.
-            let orden = siguiente;
+            let mut orden = siguiente;
             siguiente += contar_palabras(&bloque.renglones);
+            if bloque.tipo.es_recorte() {
+                orden = recortes.next().unwrap_or(orden);
+            }
             if bloque.tipo.es_de_la_pagina() || self.es_encabezado(bloque) {
                 continue;
             }
-            let mut nuevos = armar(bloque, pagina, orden, diccionario).into_iter();
+            let mut nuevos = armar(bloque, pagina, orden, diccionario);
+            if bloque.tipo == Tipo::Subtitulo && (vistos.is_empty() || anuncia_capitulo(bloque)) {
+                nuevos.iter_mut().for_each(|p| p.tipo = Tipo::Titulo);
+            }
+            let mut nuevos = nuevos.into_iter();
             let primero_de_su_tipo = !vistos.contains(&bloque.tipo);
             let anterior = self
                 .parrafos
@@ -149,6 +175,16 @@ impl Libro {
             .and_then(|clave| self.orillas.get(&clave))
             .is_some_and(|veces| *veces > 1)
     }
+}
+
+/// Los capítulos casi siempre empiezan página. Si no, lo dicen.
+fn anuncia_capitulo(bloque: &Bloque) -> bool {
+    let Some(renglon) = bloque.renglones.first() else {
+        return false;
+    };
+    let texto = renglon.texto().to_lowercase();
+    let primera = texto.split_whitespace().next().unwrap_or_default();
+    ["capítulo", "capitulo", "prólogo", "epílogo"].contains(&sin_puntuacion(primera))
 }
 
 /// Primer y último bloque de la página, sin contar el número.
@@ -234,6 +270,48 @@ mod pruebas {
         );
         assert_eq!(cambio, 1);
         assert_eq!(libro.parrafos().len(), 3);
+    }
+
+    #[test]
+    fn el_subtitulo_que_abre_pagina_es_un_capitulo() {
+        let mut libro = Libro::default();
+        libro.agregar(
+            vec![
+                bloque(Tipo::Subtitulo, &["Primera noche"]),
+                bloque(Tipo::Texto, &["Pasa."]),
+                bloque(Tipo::Subtitulo, &["Un apartado"]),
+                bloque(Tipo::Subtitulo, &["CAPÍTULO II."]),
+            ],
+            &diccionario(),
+        );
+        let tipos: Vec<Tipo> = libro.parrafos().iter().map(|p| p.tipo).collect();
+        assert_eq!(
+            tipos,
+            [Tipo::Titulo, Tipo::Texto, Tipo::Subtitulo, Tipo::Titulo]
+        );
+    }
+
+    #[test]
+    fn las_imagenes_tienen_numero_y_no_mueven_el_de_las_palabras() {
+        let mut libro = Libro::default();
+        let imagen = |texto| bloque(Tipo::Imagen, &[texto]);
+        libro.agregar(
+            vec![
+                imagen("texto dentro"),
+                bloque(Tipo::Texto, &["Pasa."]),
+                imagen("otro letrero"),
+            ],
+            &diccionario(),
+        );
+        let numeros: Vec<u64> = libro
+            .parrafos()
+            .iter()
+            .map(|p| p.palabras[0].id.numero())
+            .collect();
+        assert_eq!(numeros, [90_000, 2, 90_001]);
+        // Dos imágenes seguidas en páginas distintas no se juntan.
+        libro.agregar(vec![imagen("un tercero")], &diccionario());
+        assert_eq!(libro.parrafos().len(), 4);
     }
 
     #[test]

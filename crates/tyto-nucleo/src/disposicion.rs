@@ -16,6 +16,7 @@ pub enum Tipo {
     Subtitulo,
     Texto,
     Nota,
+    PieDeFoto,
     Encabezado,
     PieDePagina,
     NumeroDePagina,
@@ -25,10 +26,41 @@ pub enum Tipo {
 }
 
 impl Tipo {
+    /// Como se guarda en la biblioteca.
+    pub fn nombre(self) -> &'static str {
+        match self {
+            Self::Titulo => "titulo",
+            Self::Subtitulo => "subtitulo",
+            Self::Texto => "texto",
+            Self::Nota => "nota",
+            Self::PieDeFoto => "pie_de_foto",
+            Self::Encabezado => "encabezado",
+            Self::PieDePagina => "pie_de_pagina",
+            Self::NumeroDePagina => "numero_de_pagina",
+            Self::Imagen => "imagen",
+            Self::Tabla => "tabla",
+            Self::Formula => "formula",
+        }
+    }
+
+    /// Los que puede elegir quien revisa.
+    pub fn de_nombre(nombre: &str) -> Option<Self> {
+        [
+            Self::Titulo,
+            Self::Subtitulo,
+            Self::Texto,
+            Self::Nota,
+            Self::PieDeFoto,
+        ]
+        .into_iter()
+        .find(|tipo| tipo.nombre() == nombre)
+    }
+
     fn de_la_etiqueta(etiqueta: &str) -> Self {
         match etiqueta {
             "doc_title" => Self::Titulo,
-            "paragraph_title" | "figure_title" => Self::Subtitulo,
+            "paragraph_title" => Self::Subtitulo,
+            "figure_title" => Self::PieDeFoto,
             "footnote" | "vision_footnote" => Self::Nota,
             "header" | "header_image" => Self::Encabezado,
             "footer" | "footer_image" => Self::PieDePagina,

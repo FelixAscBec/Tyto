@@ -1,0 +1,395 @@
+{
+ "titulo": "El relojero & otros vientos <casi> ciertos",
+ "autor": "Águeda Peñalver",
+ "identificador": "3f8a1c5e9b2d47608f1e6a7c0d9b4e52",
+ "portada": {
+  "clase": "letras"
+ },
+ "capitulos": [
+  {
+   "nombre": "",
+   "titulo": [],
+   "piezas": [
+    {
+     "clase": "parrafo",
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "Este libro no existe. Lo escribió Tyto para probar que sabe hacer uno: tiene capítulos, notas, apartados, imágenes y letras difíciles como ñ, ü, «», —, ¿?, ¡!, &, < y >."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "nombre": "CAPÍTULO I. El taller",
+   "titulo": [
+    [
+     {
+      "clase": "texto",
+      "texto": "CAPÍTULO I"
+     }
+    ],
+    [
+     {
+      "clase": "texto",
+      "texto": "El taller"
+     }
+    ]
+   ],
+   "piezas": [
+    {
+     "clase": "parrafo",
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "El taller de Ibáñez olía a barniz y a lluvia vieja. Nadie recordaba cuándo se había cerrado la puerta por última vez; quizá porque nunca hubo llave. Adentro, los relojes marcaban horas distintas"
+      },
+      {
+       "clase": "nota",
+       "nota": {
+        "llamada": "1",
+        "parrafos": [
+         "Eran cuarenta y siete, según el inventario de 1957."
+        ]
+       }
+      },
+      {
+       "clase": "texto",
+       "texto": ", y él sostenía, sin avergonzarse, que todas eran ciertas."
+      }
+     ]
+    },
+    {
+     "clase": "parrafo",
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "—¿Cuál de ellos funciona? —preguntó la niña."
+      }
+     ]
+    },
+    {
+     "clase": "parrafo",
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "—Todos —contestó el relojero—. Lo que falla es el día."
+      }
+     ]
+    },
+    {
+     "clase": "parrafo",
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "Ella se rió, aunque no entendió la broma. Había caminado desde el puerto con los zapatos empapados y traía, envuelto en un pañuelo, un reloj de bolsillo que no era suyo. Lo dejó sobre el mostrador con muchísimo cuidado."
+      }
+     ]
+    },
+    {
+     "clase": "parrafo",
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "—Mi abuelo dice que aquí lo arreglan."
+      }
+     ]
+    },
+    {
+     "clase": "parrafo",
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "—¡Qué optimista! —exclamó Ibáñez—. ¿Y no te dijo cuánto tardo?"
+      }
+     ]
+    },
+    {
+     "clase": "parrafo",
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "El viejo levantó la tapa con la uña. Bajo el cristal rayado, la aguja temblaba como un pez fuera del agua. Tomó la lupa, frunció el ceño y guardó silencio durante un minuto larguísimo. Después sopló, apenas, y el mecanismo dio un único latido."
+      },
+      {
+       "clase": "nota",
+       "nota": {
+        "llamada": "2",
+        "parrafos": [
+         "Los relojes de aquella marca llevaban un muelle de más.",
+         "Nadie supo nunca para qué servía."
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "clase": "figura",
+     "imagen": 0,
+     "descripcion": "Una página del libro, fotografiada con la hoja curva",
+     "ancho": 0.7,
+     "proporcion": 1.4,
+     "pie": [
+      {
+       "clase": "texto",
+       "texto": "La primera página, tal como llegó."
+      }
+     ]
+    },
+    {
+     "clase": "parrafo",
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "Los pescadores de aquella costa distinguían nueve vientos, y a cada uno le hablaban de usted. Según el padrón de 1884, había en el pueblo 312 vecinos, 47 barcas y una sola brújula, propiedad del cura. Nadie la usaba: «Para saber dónde está el norte —decía Águeda Peñalver— basta con ver hacia dónde no quiere ir el burro»."
+      }
+     ]
+    },
+    {
+     "clase": "parrafo",
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "El método, según parece, jamás falló. Tampoco falló la costumbre de anotar en una pizarra, junto a la fuente, el nombre del viento y la hora a la que había llegado, porque de eso dependían el pan, la ropa tendida y casi todas las bodas."
+      }
+     ]
+    },
+    {
+     "clase": "parrafo",
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "—¿Cuál de ellos funciona? —preguntó la niña."
+      }
+     ]
+    },
+    {
+     "clase": "parrafo",
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "—Todos —contestó el relojero—. Lo que falla es el día."
+      }
+     ]
+    },
+    {
+     "clase": "parrafo",
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "Ella se rió, aunque no entendió la broma. Había caminado desde el puerto con los zapatos empapados y traía, envuelto en un pañuelo, un reloj de bolsillo que no era suyo. Lo dejó sobre el mostrador con muchísimo cuidado."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "nombre": "CAPÍTULO II. De los nueve vientos que se conocieron en la costa y de lo que cada uno pedía",
+   "titulo": [
+    [
+     {
+      "clase": "texto",
+      "texto": "CAPÍTULO II"
+     }
+    ],
+    [
+     {
+      "clase": "texto",
+      "texto": "De los nueve vientos que se conocieron en la costa y de lo que cada uno pedía"
+     },
+     {
+      "clase": "nota",
+      "nota": {
+       "llamada": "*",
+       "parrafos": [
+        "El título es del siglo XIX, y se nota."
+       ]
+      }
+     }
+    ]
+   ],
+   "piezas": [
+    {
+     "clase": "parrafo",
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "Los pescadores de aquella costa distinguían nueve vientos, y a cada uno le hablaban de usted. Según el padrón de 1884, había en el pueblo 312 vecinos, 47 barcas y una sola brújula, propiedad del cura. Nadie la usaba: «Para saber dónde está el norte —decía Águeda Peñalver— basta con ver hacia dónde no quiere ir el burro»."
+      }
+     ]
+    },
+    {
+     "clase": "parrafo",
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "El método, según parece, jamás falló. Tampoco falló la costumbre de anotar en una pizarra, junto a la fuente, el nombre del viento y la hora a la que había llegado, porque de eso dependían el pan, la ropa tendida y casi todas las bodas."
+      }
+     ]
+    },
+    {
+     "clase": "subtitulo",
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "Los que anuncian lluvia"
+      }
+     ]
+    },
+    {
+     "clase": "parrafo",
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "a) El que baja de la sierra, que huele a tierra."
+      }
+     ]
+    },
+    {
+     "clase": "parrafo",
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "b) El que sube del puerto, que huele a sal."
+      }
+     ]
+    },
+    {
+     "clase": "nota_suelta",
+     "nota": {
+      "llamada": "7",
+      "parrafos": [
+       "Véase el apéndice B, págs. 201-214. Algunos autores prefieren la forma «Brizuela», con zeta."
+      ]
+     }
+    },
+    {
+     "clase": "subtitulo",
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "Los que sólo vienen a desordenar la ropa"
+      }
+     ]
+    },
+    {
+     "clase": "parrafo",
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "Los pescadores de aquella costa distinguían nueve vientos, y a cada uno le hablaban de usted. Según el padrón de 1884, había en el pueblo 312 vecinos, 47 barcas y una sola brújula, propiedad del cura. Nadie la usaba: «Para saber dónde está el norte —decía Águeda Peñalver— basta con ver hacia dónde no quiere ir el burro»."
+      }
+     ]
+    },
+    {
+     "clase": "parrafo",
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "El método, según parece, jamás falló. Tampoco falló la costumbre de anotar en una pizarra, junto a la fuente, el nombre del viento y la hora a la que había llegado, porque de eso dependían el pan, la ropa tendida y casi todas las bodas."
+      }
+     ]
+    },
+    {
+     "clase": "figura",
+     "imagen": 1,
+     "descripcion": "Tabla",
+     "ancho": 1.0,
+     "proporcion": 0.6,
+     "pie": []
+    },
+    {
+     "clase": "parrafo",
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "De estos últimos se ocupó el médico Úrsulo Güemes, quien llegó a medir su velocidad con un ingenioso aparato hecho de cucharas."
+      }
+     ]
+    },
+    {
+     "clase": "parrafo",
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "Los pescadores de aquella costa distinguían nueve vientos, y a cada uno le hablaban de usted. Según el padrón de 1884, había en el pueblo 312 vecinos, 47 barcas y una sola brújula, propiedad del cura. Nadie la usaba: «Para saber dónde está el norte —decía Águeda Peñalver— basta con ver hacia dónde no quiere ir el burro»."
+      }
+     ]
+    },
+    {
+     "clase": "parrafo",
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "El método, según parece, jamás falló. Tampoco falló la costumbre de anotar en una pizarra, junto a la fuente, el nombre del viento y la hora a la que había llegado, porque de eso dependían el pan, la ropa tendida y casi todas las bodas."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "nombre": "Epílogo",
+   "titulo": [
+    [
+     {
+      "clase": "texto",
+      "texto": "Epílogo"
+     }
+    ]
+   ],
+   "piezas": [
+    {
+     "clase": "parrafo",
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "Ella se rió, aunque no entendió la broma. Había caminado desde el puerto con los zapatos empapados y traía, envuelto en un pañuelo, un reloj de bolsillo que no era suyo. Lo dejó sobre el mostrador con muchísimo cuidado."
+      }
+     ]
+    },
+    {
+     "clase": "parrafo",
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "—Mi abuelo dice que aquí lo arreglan."
+      }
+     ]
+    },
+    {
+     "clase": "parrafo",
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "—¡Qué optimista! —exclamó Ibáñez—. ¿Y no te dijo cuánto tardo?"
+      }
+     ]
+    },
+    {
+     "clase": "parrafo",
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "El viejo levantó la tapa con la uña. Bajo el cristal rayado, la aguja temblaba como un pez fuera del agua. Tomó la lupa, frunció el ceño y guardó silencio durante un minuto larguísimo. Después sopló, apenas, y el mecanismo dio un único latido."
+      },
+      {
+       "clase": "nota",
+       "nota": {
+        "llamada": "2",
+        "parrafos": [
+         "Los relojes de aquella marca llevaban un muelle de más.",
+         "Nadie supo nunca para qué servía."
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "imagenes": [
+  "hoja-curva.jpg",
+  "foto-oscura.jpg"
+ ]
+}

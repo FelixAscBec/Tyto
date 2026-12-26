@@ -1,12 +1,16 @@
 //! Núcleo de Tyto: de la foto de una página al texto ordenado en párrafos.
 //!
 //! El recorrido es [`pdf`] → [`ocr`] → [`disposicion`] → [`parrafos`] → [`libro`]. Encima,
-//! [`revision`] marca las dudas y las correcciones, y [`biblioteca`] lo guarda todo.
+//! [`revision`] marca las dudas y las correcciones, y [`biblioteca`] lo guarda todo. Al final,
+//! [`edicion`] arma el libro limpio, que sale por [`epub`] o por [`impresion`].
 
 pub mod biblioteca;
 pub mod busqueda;
 pub mod disposicion;
 pub mod dudas;
+pub mod edicion;
+pub mod epub;
+pub mod impresion;
 pub mod libro;
 pub mod ocr;
 pub mod original;

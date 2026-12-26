@@ -1,7 +1,23 @@
-/** Lo que viaja entre la ventana y Rust. Debe coincidir con `abierto.rs` y `revision.rs`. */
+/** Lo que viaja entre la ventana y Rust. Debe coincidir con `abierto.rs`, `ordenes.rs` y el núcleo. */
+
+/** Un libro como se ve en la biblioteca. */
+export type Ficha = {
+  id: number;
+  titulo: string;
+  autor: string;
+  paginas: number;
+  leidas: number;
+  /** De las leídas, las que no se pudieron leer. */
+  fallidas: number;
+  pausado: boolean;
+  dudas: number;
+  corregidas: number;
+  /** Página en la que se quedó quien revisa. */
+  pagina: number | null;
+  portada: string | null;
+};
 
 export type Aviso =
-  | { evento: "abierto"; paginas: number }
   | ({ evento: "hoja" } & Hoja)
   | {
       evento: "texto";
@@ -10,9 +26,9 @@ export type Aviso =
       deshacer: boolean;
       rehacer: boolean;
     }
-  | { evento: "pagina_leida"; pagina: number }
   | { evento: "pagina_fallida"; pagina: number; mensaje: string }
-  | { evento: "terminado"; detenido: boolean }
+  | { evento: "retomado"; ficha: Ficha; lugar: number | null }
+  | { evento: "avance"; ficha: Ficha; leyendo: boolean }
   | { evento: "error"; mensaje: string };
 
 export type Hoja = {

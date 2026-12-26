@@ -25,10 +25,9 @@ const rehacer = buscar<HTMLButtonElement>("rehacer");
 let elegida: number | null = null;
 let detalle: Detalle | null = null;
 let version = 0;
+let recuerdo: number | undefined;
 /** Primera palabra que tocó el último cambio del texto. */
 let ultimoCambio: number | null = null;
-/** Correcciones que se perderían al cerrar. */
-let hayCorrecciones = false;
 /** Quien espera a que la pantalla muestre cierta versión del texto. */
 let esperas: { version: number; listo: () => void }[] = [];
 /** Las correcciones van de una en una, en el orden en que se pidieron. */
@@ -36,12 +35,11 @@ let turno: Promise<unknown> = Promise.resolve();
 const alCambiar: (() => void)[] = [];
 
 export const versionActual = () => version;
-export const sinGuardar = () => hayCorrecciones;
 export const cuandoCambieElTexto = (hacer: () => void) => alCambiar.push(hacer);
 
 export function empezar() {
+  clearTimeout(recuerdo);
   version = 0;
-  hayCorrecciones = false;
   esperas = [];
   cerrar();
   texto.vaciar();
@@ -52,7 +50,6 @@ export function empezar() {
 export function actualizar(aviso: Extract<Aviso, { evento: "texto" }>) {
   ultimoCambio = texto.cambiar(aviso.cambios);
   version = aviso.version;
-  hayCorrecciones = aviso.deshacer;
   deshacer.disabled = !aviso.deshacer;
   rehacer.disabled = !aviso.rehacer;
   // El párrafo de la palabra elegida pudo volver a dibujarse.
@@ -90,6 +87,7 @@ export async function elegir(id: number) {
   if (!palabra) return;
   elegida = id;
   detalle = null;
+  recordar(id);
   texto.resaltar(id);
   paginas.marcar(palabra.lugares);
   recortes.replaceChildren(
@@ -111,6 +109,15 @@ export async function elegir(id: number) {
   detalle = nuevo;
   ponerMotivo(palabra);
   ponerOpciones(palabra);
+}
+
+/** Recuerda el lugar para volver a él al abrir el libro otra vez. */
+function recordar(id: number) {
+  clearTimeout(recuerdo);
+  recuerdo = setTimeout(() => {
+    // El libro pudo cerrarse mientras tanto. No recordar el lugar no estropea nada.
+    if (texto.palabra(id)) invoke("recordar_lugar", { id }).catch(() => {});
+  }, 600);
 }
 
 /** Muestra la palabra en los dos lados sin abrir la mesa, para no quitarle el teclado a nadie. */
@@ -237,6 +244,8 @@ function contar() {
   const cuantas = texto.dudas().length;
   cuenta.textContent =
     cuantas === 0 ? "Sin dudas" : cuantas === 1 ? "1 duda" : `${cuantas} dudas`;
+  // Sin texto todavía no se sabe si hay dudas.
+  if (texto.todas().length === 0) cuenta.textContent = "";
   anterior.disabled = siguiente.disabled = cuantas === 0;
 }
 
@@ -310,5 +319,6 @@ document.addEventListener("keydown", (evento) => {
   }
 });
 
+texto.alMoverse(recordar);
 texto.alElegir((id) => void elegir(id));
 paginas.alElegir(texto.todas, (id) => void elegir(id));

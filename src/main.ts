@@ -1,127 +1,197 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ask, open } from "@tauri-apps/plugin-dialog";
+import { open } from "@tauri-apps/plugin-dialog";
+import * as biblioteca from "./biblioteca";
 import * as busqueda from "./busqueda";
-import { buscar } from "./dom";
+import { buscar, crear } from "./dom";
+import * as orden from "./orden";
 import * as paginas from "./paginas";
 import * as revision from "./revision";
-import type { Aviso } from "./tipos";
+import type { Aviso, Ficha } from "./tipos";
 
-const inicio = buscar("inicio");
+// La computadora no debe «corregir» lo que se escribe: aquí las erratas se respetan.
+for (const campo of document.querySelectorAll("input")) {
+  campo.autocomplete = "off";
+  campo.spellcheck = false;
+  campo.setAttribute("autocorrect", "off");
+  campo.setAttribute("autocapitalize", "off");
+}
+
+const estante = buscar("biblioteca");
 const lectura = buscar("lectura");
-const error = buscar("error");
 const nombre = buscar("nombre");
 const avance = buscar("avance");
 const barra = buscar<HTMLProgressElement>("barra");
-const detener = buscar<HTMLButtonElement>("detener");
+const pausa = buscar<HTMLButtonElement>("pausa");
+const agregarPaginas = buscar<HTMLButtonElement>("agregar-paginas");
 
-/** Cambia con cada PDF, para ignorar los avisos atrasados del anterior. */
-let lecturaActual = 0;
+/** El libro cargado en la ventana. Sigue cargado, y leyéndose, al volver a la biblioteca. */
+let abierto: number | null = null;
+/** Cambia con cada libro, para ignorar los avisos atrasados del anterior. */
+let turno = 0;
+let leyendo = false;
+/** Cuántas páginas tiene el libro abierto. */
+let total = 0;
 
-async function elegir() {
-  const ruta = await open({ filters: [{ name: "PDF", extensions: ["pdf"] }] });
-  if (ruta) await leer(ruta);
+function mostrar(vista: "biblioteca" | "lectura" | "orden") {
+  estante.hidden = vista !== "biblioteca";
+  lectura.hidden = vista !== "lectura";
 }
 
-/** Tyto todavía no guarda: hay que avisar antes de perder el trabajo. */
-async function sePuedePerder(): Promise<boolean> {
-  if (!revision.sinGuardar()) return true;
-  return ask("Tyto todavía no guarda los libros. Si sigues, se pierden tus correcciones.", {
-    title: "¿Perder las correcciones?",
-    kind: "warning",
-    okLabel: "Perderlas",
-    cancelLabel: "Volver al libro",
-  });
+async function irALaBiblioteca() {
+  await biblioteca.actualizar();
+  mostrar("biblioteca");
 }
 
-async function leer(ruta: string) {
-  if (!(await sePuedePerder())) return;
-  const esta = ++lecturaActual;
+async function abrirLibro(id: number) {
+  biblioteca.decir(null);
+  nombre.textContent = biblioteca.titulo(id);
+  if (id === abierto) {
+    mostrar("lectura");
+    return;
+  }
+  abierto = id;
+  const este = ++turno;
+  biblioteca.nadieLee();
   revision.empezar();
   busqueda.cerrar();
-  error.hidden = true;
-  inicio.hidden = true;
-  lectura.hidden = false;
-  nombre.textContent = ruta.split(/[\\/]/).pop() ?? ruta;
-  avance.textContent = "Abriendo el PDF…";
-  barra.removeAttribute("value");
-  barra.hidden = false;
-  detener.hidden = false;
-  detener.disabled = false;
+  avance.textContent = "Abriendo el libro…";
+  barra.hidden = pausa.hidden = agregarPaginas.hidden = true;
+  mostrar("lectura");
 
   const avisos = new Channel<Aviso>();
   avisos.onmessage = (aviso) => {
-    if (esta === lecturaActual) atender(aviso);
+    if (este === turno) atender(aviso);
   };
-  await invoke("leer_pdf", { ruta, avisos });
+  await invoke("abrir_libro", { id, avisos });
 }
 
 function atender(aviso: Aviso) {
   switch (aviso.evento) {
-    case "abierto":
-      barra.max = aviso.paginas;
-      avance.textContent = `Leyendo la página 1 de ${aviso.paginas}`;
-      break;
     case "hoja":
       paginas.agregar(aviso);
       break;
     case "texto":
       revision.actualizar(aviso);
       break;
-    case "pagina_leida":
-      avanzar(aviso.pagina);
-      break;
     case "pagina_fallida":
       paginas.agregarFallo(aviso.pagina, aviso.mensaje);
-      avanzar(aviso.pagina);
       break;
-    case "terminado":
-      terminar(aviso.detenido);
+    case "retomado":
+      agregarPaginas.hidden = false;
+      ponerAvance(aviso.ficha, false);
+      if (aviso.lugar !== null) revision.senalar(aviso.lugar);
+      break;
+    case "avance":
+      ponerAvance(aviso.ficha, aviso.leyendo);
+      biblioteca.cambiarFicha(aviso.ficha, aviso.leyendo);
       break;
     case "error":
-      lectura.hidden = true;
-      inicio.hidden = false;
-      error.textContent = aviso.mensaje;
-      error.hidden = false;
+      // Lo que ya se leyó está guardado: abrirlo de nuevo continúa donde se quedó.
+      abierto = null;
+      turno++;
+      biblioteca.nadieLee();
+      biblioteca.decir(aviso.mensaje);
+      void irALaBiblioteca();
       break;
   }
 }
 
-function avanzar(leidas: number) {
-  barra.value = leidas;
-  if (leidas < barra.max) avance.textContent = `Leyendo la página ${leidas + 1} de ${barra.max}`;
+function ponerAvance(ficha: Ficha, sigue: boolean) {
+  leyendo = sigue;
+  total = ficha.paginas;
+  const falta = ficha.leidas < ficha.paginas;
+  nombre.textContent = ficha.titulo;
+  barra.hidden = pausa.hidden = !falta;
+  barra.max = ficha.paginas;
+  barra.value = ficha.leidas;
+  pausa.disabled = false;
+  pausa.textContent = leyendo ? "Pausar" : "Seguir leyendo";
+  if (leyendo) avance.textContent = `Leyendo la página ${ficha.leidas + 1} de ${ficha.paginas}`;
+  else if (falta) avance.textContent = `Leídas ${ficha.leidas} de ${ficha.paginas} páginas`;
+  else avance.textContent = ficha.paginas === 1 ? "1 página" : `${ficha.paginas} páginas`;
+  const fallo = biblioteca.sinLeer(ficha);
+  if (fallo) avance.append(" · ", crear("span", { className: "fallo" }, fallo));
 }
 
-function terminar(detenido: boolean) {
-  const total = barra.max === 1 ? "1 página" : `${barra.max} páginas`;
-  avance.textContent = detenido
-    ? `Detenido en la página ${barra.value} de ${barra.max}`
-    : `${total}, lectura terminada`;
-  barra.hidden = true;
-  detener.hidden = true;
+async function crearDePdf(rutas: string[]) {
+  let primero: number | null = null;
+  for (const ruta of rutas) {
+    const id = await intentar(() => invoke<number>("crear_de_pdf", { ruta }));
+    primero ??= id;
+  }
+  await biblioteca.actualizar();
+  if (primero !== null) await abrirLibro(primero);
 }
 
-buscar("elegir").addEventListener("click", elegir);
-buscar("otro").addEventListener("click", elegir);
-detener.addEventListener("click", () => {
-  detener.disabled = true;
-  avance.textContent = "Terminando la página…";
-  void invoke("detener");
-});
+async function crearDeFotos(rutas: string[]) {
+  if (rutas.length === 0) return;
+  mostrar("orden");
+  const resultado = await orden.ordenar(rutas);
+  if (!resultado) return irALaBiblioteca();
+  const id = await intentar(() => invoke<number>("crear_de_fotos", resultado));
+  await irALaBiblioteca();
+  if (id !== null) await abrirLibro(id);
+}
 
-void getCurrentWindow().onCloseRequested(async (evento) => {
-  if (!(await sePuedePerder())) evento.preventDefault();
-});
+/** Si algo falla, lo explica en la biblioteca y devuelve `null`. */
+async function intentar<T>(hacer: () => Promise<T>): Promise<T | null> {
+  try {
+    biblioteca.decir(null);
+    return await hacer();
+  } catch (error) {
+    biblioteca.decir(String(error));
+    return null;
+  }
+}
 
-void getCurrentWebview().onDragDropEvent(({ payload }) => {
-  inicio.classList.toggle("soltar", payload.type === "enter" || payload.type === "over");
-  if (payload.type !== "drop") return;
-  const pdf = payload.paths.find((ruta) => ruta.toLowerCase().endsWith(".pdf"));
-  if (pdf) {
-    void leer(pdf);
-  } else {
-    error.textContent = "Ese archivo no es un PDF.";
-    error.hidden = false;
+buscar("volver").addEventListener("click", irALaBiblioteca);
+buscar("nuevo-pdf").addEventListener("click", async () => {
+  const ruta = await open({ filters: [{ name: "PDF", extensions: ["pdf"] }] });
+  if (ruta) await crearDePdf([ruta]);
+});
+buscar("nuevo-fotos").addEventListener("click", async () =>
+  crearDeFotos(await orden.elegirFotos()),
+);
+pausa.addEventListener("click", async () => {
+  pausa.disabled = true;
+  avance.textContent = leyendo ? "Terminando la página…" : "Preparando la lectura…";
+  await invoke(leyendo ? "pausar" : "seguir_leyendo");
+});
+agregarPaginas.addEventListener("click", async () => {
+  const rutas = await orden.elegirFotos();
+  if (rutas.length === 0) return;
+  mostrar("orden");
+  const resultado = await orden.ordenar(rutas, total);
+  mostrar("lectura");
+  if (!resultado) return;
+  const fallo = await invoke<null>("agregar_fotos", { rutas: resultado.rutas }).catch(String);
+  if (fallo) {
+    await irALaBiblioteca();
+    biblioteca.decir(fallo);
   }
 });
+
+biblioteca.empezar(
+  (id) => void abrirLibro(id),
+  (id) => {
+    if (id !== abierto) return;
+    abierto = null;
+    turno++;
+  },
+);
+void irALaBiblioteca();
+
+void getCurrentWebview().onDragDropEvent(({ payload }) => {
+  estante.classList.toggle("soltar", payload.type === "enter" || payload.type === "over");
+  // Solo en la biblioteca: en medio de una corrección sería una sorpresa.
+  if (payload.type !== "drop" || estante.hidden) return;
+  const pdfs = payload.paths.filter((ruta) => ruta.toLowerCase().endsWith(".pdf"));
+  void (pdfs.length > 0 ? crearDePdf(pdfs) : soltarFotos(payload.paths));
+});
+
+async function soltarFotos(rutas: string[]) {
+  const fotos = await invoke<string[]>("ordenar_fotos", { rutas });
+  if (fotos.length > 0) await crearDeFotos(fotos);
+  else biblioteca.decir("Tyto abre archivos PDF y fotos JPG, PNG, WebP o HEIC.");
+}

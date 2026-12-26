@@ -1,29 +1,31 @@
 //! El libro que está en la ventana: lo leído, las correcciones y lo que ya se mostró.
+//!
+//! Cada cambio se guarda en la biblioteca antes de mostrarse.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, bail};
 use image::RgbImage;
 use image::imageops::crop_imm;
 use serde::Serialize;
 use tauri::ipc::Channel;
+use tyto_nucleo::biblioteca::{Biblioteca, Ficha, IdLibro};
 use tyto_nucleo::busqueda::{Coincidencia, Consulta, buscar};
 use tyto_nucleo::disposicion::Tipo;
-use tyto_nucleo::libro::{LectorDeLibros, Libro, PaginaLeida};
+use tyto_nucleo::dudas::Diccionario;
+use tyto_nucleo::libro::{Libro, PaginaLeida};
 use tyto_nucleo::ocr::Caja;
 use tyto_nucleo::parrafos::{IdPalabra, Lugar};
 use tyto_nucleo::revision::{Accion, Detalle, Duda, ParrafoRevisado, Revision, cambios};
 
+use crate::estado::abrir;
 use crate::fotos;
 
 /// Lo que se le cuenta a la ventana, siempre en orden y por el mismo canal.
 #[derive(Clone, Serialize)]
 #[serde(tag = "evento", rename_all = "snake_case")]
 pub enum Aviso {
-    Abierto {
-        paginas: usize,
-    },
     /// Una foto ya aplanada. Son dos si la foto original traía el libro abierto.
     Hoja {
         pagina: usize,
@@ -38,15 +40,19 @@ pub enum Aviso {
         deshacer: bool,
         rehacer: bool,
     },
-    PaginaLeida {
-        pagina: usize,
-    },
     PaginaFallida {
         pagina: usize,
         mensaje: String,
     },
-    Terminado {
-        detenido: bool,
+    /// Ya está en pantalla todo lo guardado. `lugar` es donde se quedó quien revisa.
+    Retomado {
+        ficha: Ficha,
+        lugar: Option<IdPalabra>,
+    },
+    /// Cambió algo de lo que se ve en la biblioteca. `leyendo` es si sigue leyendo páginas.
+    Avance {
+        ficha: Ficha,
+        leyendo: bool,
     },
     Error {
         mensaje: String,
@@ -94,8 +100,13 @@ pub struct Resultados {
 }
 
 pub struct LibroAbierto {
-    lector: Arc<LectorDeLibros>,
+    pub id: IdLibro,
+    /// Primera página sin leer, contando desde 1.
+    pub siguiente: usize,
+    biblioteca: Arc<Mutex<Biblioteca>>,
+    diccionario: Arc<Diccionario>,
     avisos: Channel<Aviso>,
+    /// Donde están las fotos de las hojas y los recortes.
     carpeta: PathBuf,
     libro: Libro,
     revision: Revision,
@@ -108,39 +119,92 @@ pub struct LibroAbierto {
 }
 
 impl LibroAbierto {
-    pub fn nuevo(lector: Arc<LectorDeLibros>, avisos: Channel<Aviso>, carpeta: PathBuf) -> Self {
-        Self {
-            lector,
+    /// Carga lo guardado y lo muestra.
+    pub fn retomar(
+        id: IdLibro,
+        biblioteca: Arc<Mutex<Biblioteca>>,
+        diccionario: Arc<Diccionario>,
+        avisos: Channel<Aviso>,
+    ) -> Result<Self> {
+        let (guardado, ficha, carpeta) = {
+            let biblioteca = abrir(&biblioteca);
+            let guardado = biblioteca.retomar(id)?;
+            let carpeta = biblioteca.carpeta_de(id).join("hojas");
+            (guardado, biblioteca.ficha(id)?, carpeta)
+        };
+        let mut abierto = Self {
+            id,
+            siguiente: guardado.siguiente,
+            biblioteca,
+            diccionario,
             avisos,
             carpeta,
             libro: Libro::default(),
-            revision: Revision::default(),
+            revision: guardado.revision,
             vista: Vec::new(),
             hojas: Vec::new(),
             version: 0,
+        };
+        let mut fallidas = guardado.fallidas.into_iter().peekable();
+        for hoja in guardado.hojas {
+            // Las páginas que fallaron se muestran en su lugar, entre las demás.
+            while let Some((pagina, mensaje)) = fallidas.next_if(|(p, _)| *p < hoja.pagina) {
+                abierto
+                    .avisos
+                    .send(Aviso::PaginaFallida { pagina, mensaje })?;
+            }
+            abierto.poner_hoja(hoja.pagina, hoja.imagen, hoja.leida)?;
         }
+        for (pagina, mensaje) in fallidas {
+            abierto
+                .avisos
+                .send(Aviso::PaginaFallida { pagina, mensaje })?;
+        }
+        abierto.mostrar()?;
+        abierto.avisos.send(Aviso::Retomado {
+            ficha,
+            lugar: guardado.lugar,
+        })?;
+        Ok(abierto)
     }
 
-    /// Suma las hojas de una foto y las muestra.
+    /// Guarda y muestra las hojas de una foto.
     pub fn agregar(&mut self, pagina: usize, leidas: Vec<(RgbImage, PaginaLeida)>) -> Result<()> {
-        for (imagen, leida) in leidas {
-            let hoja = self.hojas.len();
-            let archivo = self.carpeta.join(format!("{hoja:04}.jpg"));
-            fotos::guardar(&fotos::reducir(&imagen), &archivo)?;
-            self.hojas.push((leida.ancho as f32, leida.alto as f32));
-            self.libro.agregar(leida.bloques, &self.lector.diccionario);
-            self.guardar_recortes(hoja, &imagen)?;
-            // La hoja va antes que su texto, para que se pueda señalar en ella.
-            self.avisos.send(Aviso::Hoja {
-                pagina,
-                imagen: archivo,
-                ancho: leida.ancho,
-                alto: leida.alto,
-                renglones_perdidos: leida.renglones_perdidos,
-            })?;
+        let desde = self.hojas.len();
+        for (i, (imagen, leida)) in leidas.iter().enumerate() {
+            let archivo = self.foto_de_la_hoja(desde + i);
+            fotos::guardar(&fotos::reducir(imagen, fotos::ALTO_DE_HOJA), &archivo)?;
+            self.guardar_recortes(desde + i, imagen, leida)?;
+        }
+        let hojas: Vec<&PaginaLeida> = leidas.iter().map(|(_, leida)| leida).collect();
+        // Las fotos ya están en el disco: si la app se cierra ahora, no falta ninguna.
+        abrir(&self.biblioteca).guardar_pagina(self.id, pagina, desde, &hojas)?;
+        self.siguiente = pagina + 1;
+        for (i, (_, leida)) in leidas.into_iter().enumerate() {
+            self.poner_hoja(pagina, self.foto_de_la_hoja(desde + i), leida)?;
         }
         self.mostrar()?;
-        self.avisos.send(Aviso::PaginaLeida { pagina })?;
+        abrir(&self.biblioteca).guardar_dudas(self.id, self.dudas())
+    }
+
+    pub fn agregar_fallo(&mut self, pagina: usize, mensaje: String) -> Result<()> {
+        abrir(&self.biblioteca).guardar_fallo(self.id, pagina, &mensaje)?;
+        self.siguiente = pagina + 1;
+        self.avisos.send(Aviso::PaginaFallida { pagina, mensaje })?;
+        Ok(())
+    }
+
+    fn poner_hoja(&mut self, pagina: usize, imagen: PathBuf, leida: PaginaLeida) -> Result<()> {
+        self.hojas.push((leida.ancho as f32, leida.alto as f32));
+        self.libro.agregar(leida.bloques, &self.diccionario);
+        // La hoja va antes que su texto, para que se pueda señalar en ella.
+        self.avisos.send(Aviso::Hoja {
+            pagina,
+            imagen,
+            ancho: leida.ancho,
+            alto: leida.alto,
+            renglones_perdidos: leida.renglones_perdidos,
+        })?;
         Ok(())
     }
 
@@ -150,18 +214,17 @@ impl LibroAbierto {
         if matches!(accion, Accion::Reemplazar { .. }) && version != self.version {
             bail!("El texto cambió mientras buscabas. Revisa otra vez los resultados.");
         }
-        self.revision.aplicar(accion, &self.vista);
+        let cambios = self.revision.aplicar(accion, &self.vista);
         self.mostrar()?;
+        abrir(&self.biblioteca)
+            .guardar_revision(self.id, &cambios, self.dudas())
+            .context("La corrección se ve en pantalla, pero no se pudo guardar")?;
         Ok(self.version)
     }
 
     pub fn detalle(&self, id: IdPalabra) -> Option<Detalle> {
-        self.revision.detalle(
-            id,
-            self.libro.parrafos(),
-            &self.vista,
-            &self.lector.diccionario,
-        )
+        self.revision
+            .detalle(id, self.libro.parrafos(), &self.vista, &self.diccionario)
     }
 
     pub fn buscar(&self, consulta: &Consulta) -> Resultados {
@@ -171,11 +234,30 @@ impl LibroAbierto {
         }
     }
 
+    pub fn avisar_avance(&self, leyendo: bool) -> Result<()> {
+        let ficha = abrir(&self.biblioteca).ficha(self.id)?;
+        self.avisos.send(Aviso::Avance { ficha, leyendo })?;
+        Ok(())
+    }
+
+    pub fn avisar_error(&self, error: &anyhow::Error) {
+        // Si la ventana ya se cerró, no hay a quién avisar.
+        let _ = self.avisos.send(Aviso::Error {
+            mensaje: format!("{error:#}"),
+        });
+    }
+
+    fn dudas(&self) -> usize {
+        self.vista
+            .iter()
+            .flat_map(|p| &p.palabras)
+            .filter(|p| p.duda.is_some())
+            .count()
+    }
+
     /// Le manda a la ventana lo que cambió desde la última vez.
     fn mostrar(&mut self) -> Result<()> {
-        let ahora = self
-            .revision
-            .ver(self.libro.parrafos(), &self.lector.diccionario);
+        let ahora = self.revision.ver(self.libro.parrafos(), &self.diccionario);
         let cambios = cambios(&self.vista, &ahora)
             .into_iter()
             .map(|c| CambioEnPantalla {
@@ -196,12 +278,13 @@ impl LibroAbierto {
     }
 
     fn en_pantalla(&self, parrafo: &ParrafoRevisado) -> ParrafoEnPantalla {
+        let Lugar { pagina, caja } = parrafo.lugar;
         ParrafoEnPantalla {
             tipo: parrafo.tipo,
             recorte: parrafo
                 .tipo
                 .es_recorte()
-                .then(|| archivo_del_recorte(&parrafo.lugar, &self.carpeta)),
+                .then(|| archivo_del_recorte(pagina, &caja, &self.carpeta)),
             palabras: parrafo
                 .palabras
                 .iter()
@@ -229,32 +312,25 @@ impl LibroAbierto {
         })
     }
 
-    fn guardar_recortes(&self, hoja: usize, imagen: &RgbImage) -> Result<()> {
-        let nuevos = self
-            .libro
-            .parrafos()
-            .iter()
-            .rev()
-            .take_while(|p| p.lugar.pagina == hoja)
-            .filter(|p| p.tipo.es_recorte());
-        for parrafo in nuevos {
-            let Caja { x0, y0, x1, y1 } = parrafo.lugar.caja;
+    fn foto_de_la_hoja(&self, hoja: usize) -> PathBuf {
+        abrir(&self.biblioteca).foto_de_la_hoja(self.id, hoja)
+    }
+
+    fn guardar_recortes(&self, hoja: usize, imagen: &RgbImage, leida: &PaginaLeida) -> Result<()> {
+        for bloque in leida.bloques.iter().filter(|b| b.tipo.es_recorte()) {
+            let Caja { x0, y0, x1, y1 } = bloque.caja;
             let (x, y) = (x0.max(0.0) as u32, y0.max(0.0) as u32);
             let recorte = crop_imm(imagen, x, y, (x1 - x0) as u32, (y1 - y0) as u32).to_image();
             // Una zona fuera de la foto queda vacía y no se puede guardar.
             if recorte.width() > 0 && recorte.height() > 0 {
-                fotos::guardar(
-                    &recorte,
-                    &archivo_del_recorte(&parrafo.lugar, &self.carpeta),
-                )
-                .context("No se pudo guardar una imagen del libro")?;
+                let archivo = archivo_del_recorte(hoja, &bloque.caja, &self.carpeta);
+                fotos::guardar(&recorte, &archivo)?;
             }
         }
         Ok(())
     }
 }
 
-fn archivo_del_recorte(lugar: &Lugar, carpeta: &Path) -> PathBuf {
-    let Caja { x0, y0, .. } = lugar.caja;
-    carpeta.join(format!("{:04}-{x0:.0}-{y0:.0}.jpg", lugar.pagina))
+fn archivo_del_recorte(hoja: usize, caja: &Caja, carpeta: &Path) -> PathBuf {
+    carpeta.join(format!("{hoja:04}-{:.0}-{:.0}.jpg", caja.x0, caja.y0))
 }

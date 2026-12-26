@@ -95,6 +95,8 @@ pub struct Ficha {
     pub autor: String,
     pub paginas: usize,
     pub leidas: usize,
+    /// De las leídas, las que no se pudieron leer.
+    pub fallidas: usize,
     pub pausado: bool,
     pub dudas: usize,
     pub corregidas: usize,
@@ -173,6 +175,7 @@ impl Biblioteca {
             autor: fila.get("autor")?,
             paginas: fila.get("paginas")?,
             leidas: fila.get("leidas")?,
+            fallidas: fila.get("fallidas")?,
             pausado: fila.get("pausado")?,
             dudas: fila.get("dudas")?,
             corregidas: fila.get("corregidas")?,
@@ -511,6 +514,7 @@ impl Biblioteca {
 const FICHA: &str = "
     SELECT libro.*,
         (SELECT count(*) FROM pagina WHERE pagina.libro = libro.id) AS leidas,
+        (SELECT count(fallo) FROM pagina WHERE pagina.libro = libro.id) AS fallidas,
         (SELECT count(*) FROM correccion WHERE correccion.libro = libro.id AND revisada)
             AS corregidas,
         (SELECT pagina FROM hoja WHERE hoja.libro = libro.id
@@ -667,6 +671,7 @@ mod pruebas {
         let b = t.biblioteca();
         let ficha = b.ficha(id).unwrap();
         assert_eq!((ficha.paginas, ficha.leidas, ficha.corregidas), (3, 2, 1));
+        assert_eq!(ficha.fallidas, 1);
         assert_eq!(ficha.pagina, Some(1));
         let guardado = b.retomar(id).unwrap();
         assert_eq!(guardado.siguiente, 3);

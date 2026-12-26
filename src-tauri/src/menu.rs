@@ -1,7 +1,6 @@
 //! El menú de macOS, en español. En Windows y Linux la ventana no lleva menú.
 //!
-//! Salir, deshacer y rehacer no pueden ser los del sistema: cerrarían sin preguntar por las
-//! correcciones, o desharían solo lo escrito en un campo.
+//! Deshacer y rehacer no pueden ser los del sistema: desharían solo lo escrito en un campo.
 
 use tauri::menu::{Menu, MenuBuilder, MenuEvent, MenuItem, PredefinedMenuItem, SubmenuBuilder};
 use tauri::{App, AppHandle, Emitter, Manager};
@@ -22,7 +21,7 @@ pub fn crear(app: &App) -> tauri::Result<Menu<tauri::Wry>> {
             Some("Ocultar otras"),
         )?)
         .separator()
-        .item(&propio("salir", "Salir de Tyto", "Cmd+Q")?)
+        .item(&PredefinedMenuItem::quit(app, Some("Salir de Tyto"))?)
         .build()?;
     let edicion = SubmenuBuilder::new(app, "Edición")
         .item(&propio("deshacer", "Deshacer", "Cmd+Z")?)
@@ -53,9 +52,5 @@ pub fn atender(app: &AppHandle, evento: MenuEvent) {
         return;
     };
     // Si la ventana ya se está cerrando, no hay nada que hacer con el error.
-    let _ = match evento.id().as_ref() {
-        // Pide cerrar en lugar de salir, para que la ventana pueda preguntar antes.
-        "salir" => ventana.close(),
-        orden => ventana.emit("menu", orden),
-    };
+    let _ = ventana.emit("menu", evento.id().as_ref());
 }

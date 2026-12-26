@@ -60,6 +60,39 @@ export function alElegir(elegir: (id: number) => void) {
   });
 }
 
+/** Llama a `avisar` con la palabra en la que va quien lee, cada vez que se mueve por el texto. */
+export function alMoverse(avisar: (id: number) => void) {
+  let espera: number | undefined;
+  texto.addEventListener("scroll", () => {
+    clearTimeout(espera);
+    espera = setTimeout(() => {
+      const palabra = alaVista();
+      if (palabra) avisar(Number(palabra.dataset.id));
+    }, 200);
+  });
+}
+
+/** La palabra señalada si se ve; si no, la primera de la pantalla. */
+function alaVista(): HTMLElement | undefined {
+  // Con la biblioteca delante, el texto no mide nada.
+  if (texto.clientHeight === 0) return undefined;
+  const { top, bottom } = texto.getBoundingClientRect();
+  const senalada = texto.querySelector<HTMLElement>(".elegida");
+  const caja = senalada?.getBoundingClientRect();
+  if (senalada && caja && caja.bottom > top && caja.top < bottom) return senalada;
+  // Los párrafos van uno debajo de otro: se busca por mitades, sin medirlos todos.
+  let desde = 0;
+  let hasta = texto.children.length - 1;
+  while (desde < hasta) {
+    const medio = (desde + hasta) >> 1;
+    const fin = texto.children[medio]?.getBoundingClientRect().bottom ?? 0;
+    if (fin <= top + 8) desde = medio + 1;
+    else hasta = medio;
+  }
+  const enElParrafo = texto.children[desde]?.querySelectorAll<HTMLElement>("[data-id]") ?? [];
+  return [...enElParrafo].find((palabra) => palabra.getBoundingClientRect().top >= top - 2);
+}
+
 function crearParrafo({ tipo, palabras: contenido, recorte }: Parrafo): HTMLElement {
   if (recorte) {
     const nombres: Partial<Record<Parrafo["tipo"], string>> = {

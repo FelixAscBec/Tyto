@@ -8,21 +8,43 @@
     <script type="module" src="/src/main.ts"></script>
   </head>
   <body>
-    <main id="inicio">
-      <h1>Tyto</h1>
-      <p>De las fotos de un libro a texto limpio, sin salir de tu computadora.</p>
-      <button id="elegir" class="principal" type="button">Elegir un PDF</button>
-      <p class="ayuda">También puedes soltar el archivo en esta ventana.</p>
-      <p id="error" role="alert" hidden></p>
+    <main id="biblioteca">
+      <header>
+        <h1>Biblioteca</h1>
+        <input id="filtro" type="search" placeholder="Buscar por título o autor" aria-label="Buscar por título o autor" />
+        <button id="nuevo-fotos" type="button">Nuevo desde fotos</button>
+        <button id="nuevo-pdf" class="principal" type="button">Nuevo desde un PDF</button>
+      </header>
+      <p id="aviso" role="alert" hidden></p>
+      <div id="libros"></div>
+      <div id="vacia" hidden>
+        <h2>Todavía no hay libros</h2>
+        <p>Elige un PDF o las fotos de las páginas, o suéltalos en esta ventana. Tyto guarda una copia aquí, en tu computadora.</p>
+      </div>
     </main>
+
+    <form id="orden" hidden>
+      <header>
+        <button id="cancelar-orden" type="button">Cancelar</button>
+        <label id="campo-titulo">Título <input id="titulo-nuevo" /></label>
+        <span class="separador"></span>
+        <button id="por-nombre" type="button">Ordenar por nombre</button>
+        <button id="al-reves" type="button">Invertir</button>
+        <button id="mas-fotos" type="button">Agregar fotos</button>
+        <button id="crear" class="principal" type="submit">Crear libro</button>
+      </header>
+      <p id="cuantas" role="status"></p>
+      <ol id="fotos"></ol>
+    </form>
 
     <div id="lectura" hidden>
       <header>
-        <button id="otro" type="button">Abrir otro PDF</button>
+        <button id="volver" type="button">Biblioteca</button>
         <h1 id="nombre"></h1>
         <p id="avance" role="status"></p>
         <progress id="barra" aria-label="Páginas leídas"></progress>
-        <button id="detener" type="button">Detener</button>
+        <button id="pausa" type="button"></button>
+        <button id="agregar-paginas" type="button">Agregar páginas</button>
       </header>
 
       <section id="lado-texto" aria-label="Texto">
@@ -43,7 +65,7 @@
             <button id="cerrar-mesa" type="button">Cerrar</button>
           </div>
           <div class="fila">
-            <input id="palabra" aria-label="Texto correcto" lang="es" autocomplete="off" />
+            <input id="palabra" aria-label="Texto correcto" lang="es" />
             <div id="sugerencias" class="fila"></div>
           </div>
           <div class="fila">
@@ -57,14 +79,14 @@
         </form>
       </section>
 
-      <section id="lado-paginas" aria-label="Páginas del PDF">
+      <section id="lado-paginas" aria-label="Páginas del libro">
         <div id="paginas"></div>
       </section>
 
       <section id="busqueda" aria-label="Buscar y reemplazar" hidden>
         <form id="consulta">
-          <label>Buscar <input id="buscar" autocomplete="off" spellcheck="false" /></label>
-          <label>Cambiar por <input id="reemplazar" autocomplete="off" spellcheck="false" /></label>
+          <label>Buscar <input id="buscar" /></label>
+          <label>Cambiar por <input id="reemplazar" /></label>
           <div class="fila">
             <label class="opcion">
               <input id="palabra-completa" type="checkbox" /> Solo palabras completas
@@ -82,5 +104,17 @@
         <ul id="resultados"></ul>
       </section>
     </div>
+
+    <dialog id="ficha" aria-labelledby="ficha-titulo">
+      <form method="dialog">
+        <h2 id="ficha-titulo">Datos del libro</h2>
+        <label>Título <input id="ficha-nombre" required /></label>
+        <label>Autor <input id="ficha-autor" /></label>
+        <div class="fila">
+          <button class="principal" value="guardar">Guardar</button>
+          <button value="cancelar" formnovalidate>Cancelar</button>
+        </div>
+      </form>
+    </dialog>
   </body>
 </html>

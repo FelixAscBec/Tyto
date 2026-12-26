@@ -434,6 +434,8 @@ legend {
 
 .herramientas {
   display: flex;
+  /* En una pantalla angosta los botones no caben en un renglón. */
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 8px 20px;

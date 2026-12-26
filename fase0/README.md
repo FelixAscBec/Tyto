@@ -85,9 +85,13 @@ Leído el libro completo, los encabezados se descartan porque se repiten.
 La nota al pie se reconoce por el ancho de su letra, entre 0.80 y 0.93 del texto normal. La altura del
 renglón no sirve: crece cuando está inclinado.
 
+El libro completo salió en EPUB, sin errores según EPUBCheck, y en un PDF de 103 páginas. Exportar los
+dos tardó menos de un segundo.
+
 **Sistemas.** Las dos páginas de muestra dan el mismo resultado, 0.09 % de error, en Windows x64,
-macOS con Apple Silicon, Ubuntu 24.04 y Ubuntu 26.04. Se revisa en cada cambio con
-`.github/workflows/revision.yml`. En Ubuntu 22.04 no compila: el ONNX Runtime que descarga `ort`
+macOS con Apple Silicon, Ubuntu 24.04 y Ubuntu 26.04. La app ya instalada las lee y las exporta sin
+internet en Windows y Ubuntu 24.04, y también funciona en Ubuntu 26.04, Debian 13 y Fedora 45. Se
+revisa en cada cambio con `.github/workflows/revision.yml`. En Ubuntu 22.04 no compila: el ONNX Runtime que descarga `ort`
 pide glibc 2.38. Para soportarlo habría que incluir la biblioteca oficial de Microsoft y cargarla
 con la opción `load-dynamic` de `ort`, sin probar.
 

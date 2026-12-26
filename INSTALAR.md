@@ -8,13 +8,13 @@ Descarga el archivo de tu sistema desde
 | Windows 10 u 11, de 64 bits | `Tyto_…_x64-setup.exe` |
 | Mac con Apple Silicon (M1 o posterior) y macOS 13.4 o posterior | `Tyto_…_aarch64.dmg` |
 | Ubuntu 24.04, Debian 13 o posterior | `Tyto_…_amd64.deb` |
-| Fedora | `Tyto-…x86_64.rpm` |
+| Fedora 40 o posterior | `Tyto-…x86_64.rpm` |
 | Otra distribución de Linux reciente | `Tyto_…_amd64.AppImage` |
 
 No funciona en Mac con procesador Intel ni en Ubuntu 22.04.
 
-Cada archivo pesa unos 200 MB porque trae todo lo necesario para leer. Ya instalada, Tyto no usa
-internet. Recomendamos 8 GB de memoria: al leer usa unos 3.5 GB.
+Cada archivo pesa entre 200 y 300 MB porque trae todo lo necesario para leer. Ya instalada, Tyto no
+usa internet. Recomendamos 8 GB de memoria: al leer usa unos 3.7 GB.
 
 ## Por qué aparece un aviso
 

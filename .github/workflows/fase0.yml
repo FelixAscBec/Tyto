@@ -16,8 +16,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 22.04 es la base más antigua que se quiere soportar en Linux.
-        sistema: [ubuntu-22.04, ubuntu-latest, macos-latest, windows-latest]
+        # 24.04 es la base más antigua posible en Linux: el ONNX Runtime ya compilado que
+        # descarga `ort` pide glibc 2.38, y Ubuntu 22.04 trae la 2.35.
+        sistema: [ubuntu-24.04, ubuntu-latest, macos-latest, windows-latest]
     defaults:
       run:
         shell: bash

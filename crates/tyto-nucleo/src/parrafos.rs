@@ -16,6 +16,14 @@ impl IdPalabra {
         // Cabe en los números de JavaScript, que son exactos hasta 2^53.
         Self(pagina as u64 * 100_000 + orden as u64)
     }
+
+    pub fn numero(self) -> u64 {
+        self.0
+    }
+
+    pub fn de_numero(numero: u64) -> Self {
+        Self(numero)
+    }
 }
 
 /// Una palabra del libro. Si venía cortada con guion, tiene un lugar por cada pedazo.

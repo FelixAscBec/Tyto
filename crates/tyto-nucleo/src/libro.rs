@@ -16,7 +16,6 @@ use crate::parrafos::{Parrafo, armar, contar_palabras, contar_sangrias};
 pub struct LectorDeLibros {
     lector: Lector,
     disposicion: Disposicion,
-    pub diccionario: Diccionario,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -29,13 +28,10 @@ pub struct PaginaLeida {
 }
 
 impl LectorDeLibros {
-    /// `recursos` tiene las carpetas `modelos` y `diccionario`.
-    pub fn abrir(recursos: &Path, ajustes: Ajustes) -> Result<Self> {
-        let modelos = recursos.join("modelos");
+    pub fn abrir(modelos: &Path, ajustes: Ajustes) -> Result<Self> {
         Ok(Self {
-            lector: Lector::nuevo(&modelos, ajustes)?,
-            disposicion: Disposicion::nueva(&modelos)?,
-            diccionario: Diccionario::abrir(&recursos.join("diccionario"))?,
+            lector: Lector::nuevo(modelos, ajustes)?,
+            disposicion: Disposicion::nueva(modelos)?,
         })
     }
 

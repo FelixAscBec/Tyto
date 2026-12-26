@@ -10,11 +10,15 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 clap = { version = "4", features = ["derive"], optional = true }
+flate2 = "1"
 hayro = "0.10"
+heif-oxide = "0.4"
 image.workspace = true
 ndarray = "0.17"
 oar-ocr = "=0.12.0"
+rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"] }
 serde.workspace = true
+serde_json.workspace = true
 spellbook = "0.4"
 
 [features]

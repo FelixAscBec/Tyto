@@ -21,7 +21,8 @@ use tyto_nucleo::dudas::{
     Diccionario, LETRA_DUDOSA, LETRA_OMITIDA, SEGURA, formas_completas, sin_puntuacion,
 };
 use tyto_nucleo::libro::{LectorDeLibros, Libro};
-use tyto_nucleo::ocr::{Ajustes, Lector, Renglon, abrir_foto, renglones_perdidos};
+use tyto_nucleo::ocr::{Ajustes, Lector, Renglon, renglones_perdidos};
+use tyto_nucleo::original::{abrir_foto, es_foto, ordenar_por_nombre};
 use tyto_nucleo::parrafos::Parrafo;
 use tyto_nucleo::pdf::ArchivoPdf;
 use tyto_nucleo::revision::{Duda, Revision};
@@ -235,6 +236,14 @@ fn leer(opciones: &Opciones, carpeta: &Path, ajustes: Ajustes, salida: &Path) ->
     fila("TOTAL", total, tiempo);
     println!("\nTextos en {}", salida.display());
     Ok(())
+}
+
+fn abrir(opciones: &Opciones) -> Result<(LectorDeLibros, Diccionario)> {
+    let recursos = &opciones.recursos;
+    Ok((
+        LectorDeLibros::abrir(&recursos.join("modelos"), Ajustes::default())?,
+        Diccionario::abrir(&recursos.join("diccionario"))?,
+    ))
 }
 
 fn leer_foto(lector: &Lector, ruta: &Path) -> Result<(Vec<Lectura>, f64)> {
@@ -457,7 +466,7 @@ fn libro(
     cuantas: Option<usize>,
     salida: &Path,
 ) -> Result<()> {
-    let lector = LectorDeLibros::abrir(&opciones.recursos, Ajustes::default())?;
+    let (lector, diccionario) = abrir(opciones)?;
     let mut libro = Libro::default();
     let mut leer = |titulo: String, foto: RgbImage| -> Result<()> {
         let inicio = Instant::now();
@@ -469,7 +478,7 @@ fn libro(
                 .map(|b| format!("{:?}", b.tipo))
                 .collect();
             let huecos = pagina.renglones_perdidos;
-            let cambio = libro.agregar(pagina.bloques, &lector.diccionario);
+            let cambio = libro.agregar(pagina.bloques, &diccionario);
             println!(
                 "{titulo:<16} párrafos {antes:>3} → {:<3} cambia desde {cambio:>3}  huecos {huecos}  {:>4.1} s  {}",
                 libro.parrafos().len(),
@@ -505,7 +514,7 @@ fn libro(
     );
 
     let inicio = Instant::now();
-    let vista = Revision::default().ver(libro.parrafos(), &lector.diccionario);
+    let vista = Revision::default().ver(libro.parrafos(), &diccionario);
     let tardo = inicio.elapsed().as_millis();
     let palabras: Vec<_> = vista.iter().flat_map(|p| &p.palabras).collect();
     let cuenta = |es: fn(&Duda) -> bool| {
@@ -554,7 +563,7 @@ fn nombre_del_tipo(tipo: Tipo) -> String {
 ///
 /// Devuelve si todos salieron bien.
 fn parrafos(opciones: &Opciones, carpeta: &Path) -> Result<bool> {
-    let lector = LectorDeLibros::abrir(&opciones.recursos, Ajustes::default())?;
+    let (lector, diccionario) = abrir(opciones)?;
     println!(
         "{:<20} {:>8} {:>8} {:>8}",
         "foto", "bien", "esperados", "de más"
@@ -567,7 +576,7 @@ fn parrafos(opciones: &Opciones, carpeta: &Path) -> Result<bool> {
         }
         let mut libro = Libro::default();
         for (_, pagina) in lector.leer(abrir_foto(&ruta)?)? {
-            libro.agregar(pagina.bloques, &lector.diccionario);
+            libro.agregar(pagina.bloques, &diccionario);
         }
         let leido = escribir(libro.parrafos());
         let salida = Path::new("fase0/resultados/parrafos");
@@ -603,7 +612,7 @@ fn parrafos(opciones: &Opciones, carpeta: &Path) -> Result<bool> {
 }
 
 fn revision(opciones: &Opciones, carpeta: &Path) -> Result<()> {
-    let lector = LectorDeLibros::abrir(&opciones.recursos, Ajustes::default())?;
+    let (lector, diccionario) = abrir(opciones)?;
     println!(
         "{:<20} {:>8} {:>5} {:>9} {:>9} {:>9} {:>7}",
         "foto", "palabras", "mal", "marcadas", "primera", "alguna", "de más"
@@ -623,10 +632,10 @@ fn revision(opciones: &Opciones, carpeta: &Path) -> Result<()> {
         }
         let mut libro = Libro::default();
         for (_, pagina) in lector.leer(abrir_foto(&ruta)?)? {
-            libro.agregar(pagina.bloques, &lector.diccionario);
+            libro.agregar(pagina.bloques, &diccionario);
         }
         let revision = Revision::default();
-        let vista = revision.ver(libro.parrafos(), &lector.diccionario);
+        let vista = revision.ver(libro.parrafos(), &diccionario);
         let leidas: Vec<_> = vista.iter().flat_map(|p| &p.palabras).collect();
         let correctas: Vec<String> = fs::read_to_string(correcto)?
             .lines()
@@ -650,8 +659,7 @@ fn revision(opciones: &Opciones, carpeta: &Path) -> Result<()> {
             n[1] += 1;
             n[2] += usize::from(marcada);
             let inicio = Instant::now();
-            let detalle =
-                revision.detalle(leidas[j].id, libro.parrafos(), &vista, &lector.diccionario);
+            let detalle = revision.detalle(leidas[j].id, libro.parrafos(), &vista, &diccionario);
             lento = lento.max(inicio.elapsed().as_secs_f64());
             // Una sugerencia puede separar dos palabras que el OCR pegó.
             let sirve = |s: &String| s.split(' ').next() == Some(correcta);
@@ -696,18 +704,11 @@ fn fotos(carpeta: &Path) -> Result<Vec<PathBuf>> {
         fs::read_dir(carpeta).with_context(|| format!("no pude abrir {}", carpeta.display()))?
     {
         let ruta = entrada?.path();
-        let tipo = ruta
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or_default()
-            .to_lowercase();
-        match tipo.as_str() {
-            "jpg" | "jpeg" | "png" | "webp" => rutas.push(ruta),
-            "heic" | "heif" => println!("{} es HEIC: conviértela a JPG primero", nombre(&ruta)),
-            _ => {}
+        if es_foto(&ruta) {
+            rutas.push(ruta);
         }
     }
-    rutas.sort();
+    ordenar_por_nombre(&mut rutas);
     if rutas.is_empty() {
         bail!("no hay fotos en {}", carpeta.display());
     }

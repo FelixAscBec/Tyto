@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use image::{DynamicImage, ImageDecoder, ImageReader, RgbImage};
+use image::RgbImage;
 use ndarray::Axis;
 use oar_ocr::models::detection::db::DbGeometry;
 use oar_ocr::models::recognition::{CRNNModel, CRNNModelBuilder};
@@ -624,21 +624,6 @@ pub fn ordenar(mut trozos: Vec<Renglon>) -> Vec<Renglon> {
             }
         })
         .collect()
-}
-
-/// Abre la foto y la gira según la marca que deja el celular.
-pub fn abrir_foto(ruta: &Path) -> Result<RgbImage> {
-    let mut lector = ImageReader::open(ruta)
-        .with_context(|| format!("no pude abrir {}", ruta.display()))?
-        .with_guessed_format()?;
-    lector.no_limits();
-    let mut decodificador = lector
-        .into_decoder()
-        .with_context(|| format!("formato no soportado: {}", ruta.display()))?;
-    let giro = decodificador.orientation()?;
-    let mut imagen = DynamicImage::from_decoder(decodificador)?;
-    imagen.apply_orientation(giro);
-    Ok(imagen.into_rgb8())
 }
 
 #[cfg(test)]

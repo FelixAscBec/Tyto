@@ -105,12 +105,20 @@ pub struct Detalle {
     pub empieza_parrafo: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-struct Correccion {
-    texto: Option<String>,
-    revisada: bool,
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Correccion {
+    pub texto: Option<String>,
+    pub revisada: bool,
     /// Si empieza párrafo, cuando no es lo que decidió Tyto.
-    empieza_parrafo: Option<bool>,
+    pub empieza_parrafo: Option<bool>,
+}
+
+/// Cómo quedó lo que tocó una acción. `None` es que la palabra volvió a como la leyó el OCR.
+#[derive(Debug, Default, PartialEq)]
+pub struct Guardable {
+    pub palabras: Vec<(IdPalabra, Option<Correccion>)>,
+    /// Cada palabra, y si está en el vocabulario.
+    pub vocabulario: Vec<(String, bool)>,
 }
 
 /// Un cambio que se puede deshacer: guarda cómo estaba lo que tocó.
@@ -130,6 +138,18 @@ pub struct Revision {
 }
 
 impl Revision {
+    /// La revisión de otra sesión. Lo que se deshace empieza de cero.
+    pub fn restaurar(
+        correcciones: impl IntoIterator<Item = (IdPalabra, Correccion)>,
+        vocabulario: impl IntoIterator<Item = String>,
+    ) -> Self {
+        Self {
+            correcciones: correcciones.into_iter().collect(),
+            vocabulario: vocabulario.into_iter().collect(),
+            ..Self::default()
+        }
+    }
+
     pub fn se_puede_deshacer(&self) -> bool {
         !self.hechos.is_empty()
     }
@@ -241,22 +261,27 @@ impl Revision {
         armados
     }
 
-    /// Hace el cambio. `vista` es el libro como lo devolvió [`Revision::ver`].
-    pub fn aplicar(&mut self, accion: Accion, vista: &[ParrafoRevisado]) {
+    /// Hace el cambio y devuelve lo que hay que guardar. `vista` es el libro como lo devolvió
+    /// [`Revision::ver`].
+    pub fn aplicar(&mut self, accion: Accion, vista: &[ParrafoRevisado]) -> Guardable {
         let paso = match accion {
             Accion::Deshacer => {
-                if let Some(paso) = self.hechos.pop() {
-                    let inverso = self.intercambiar(paso);
-                    self.deshechos.push(inverso);
-                }
-                return;
+                let Some(paso) = self.hechos.pop() else {
+                    return Guardable::default();
+                };
+                let inverso = self.intercambiar(paso);
+                let cambios = self.guardable(&inverso);
+                self.deshechos.push(inverso);
+                return cambios;
             }
             Accion::Rehacer => {
-                if let Some(paso) = self.deshechos.pop() {
-                    let inverso = self.intercambiar(paso);
-                    self.hechos.push(inverso);
-                }
-                return;
+                let Some(paso) = self.deshechos.pop() else {
+                    return Guardable::default();
+                };
+                let inverso = self.intercambiar(paso);
+                let cambios = self.guardable(&inverso);
+                self.hechos.push(inverso);
+                return cambios;
             }
             Accion::Escribir { id, texto } => self.escribir([(id, texto)]),
             Accion::EscribirEnTodas { id, texto } => self.escribir(iguales_a(id, &texto, vista)),
@@ -288,11 +313,27 @@ impl Revision {
             }
         };
         if paso.palabras.is_empty() && paso.vocabulario.is_empty() {
-            return;
+            return Guardable::default();
         }
         let inverso = self.intercambiar(paso);
+        let cambios = self.guardable(&inverso);
         self.hechos.push(inverso);
         self.deshechos.clear();
+        cambios
+    }
+
+    /// Cómo está ahora lo que tocó un paso.
+    fn guardable(&self, paso: &Paso) -> Guardable {
+        let palabras = paso.palabras.iter();
+        let vocabulario = paso.vocabulario.iter();
+        Guardable {
+            palabras: palabras
+                .map(|(id, _)| (*id, self.correcciones.get(id).cloned()))
+                .collect(),
+            vocabulario: vocabulario
+                .map(|(palabra, _)| (palabra.clone(), self.vocabulario.contains(palabra)))
+                .collect(),
+        }
     }
 
     fn escribir(&self, textos: impl IntoIterator<Item = (IdPalabra, String)>) -> Paso {

@@ -1,8 +1,13 @@
 target/
+node_modules/
+dist/
+src-tauri/gen/
 .DS_Store
 
-# Fase 0: nada de esto se publica
+# Se bajan con recursos/descargar.sh
+recursos/modelos/
+recursos/diccionario/
+
+# Libros de prueba y lo que sale de ellos: no se publican
 fase0/fotos/
-fase0/modelos/
-fase0/diccionario/
 fase0/resultados/

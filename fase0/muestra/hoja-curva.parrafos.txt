@@ -1,0 +1,11 @@
+[subtitulo] CAPÍTULO III
+[texto] El taller de Ibáñez olía a barniz y a lluvia vieja. Nadie recordaba cuándo se había cerrado la puerta por última vez; quizá porque nunca hubo llave. Adentro, los relojes marcaban horas distintas, y él sostenía, sin avergonzarse, que todas eran ciertas.
+[texto] —¿Cuál de ellos funciona? —preguntó la niña.
+[texto] —Todos —contestó el relojero—. Lo que falla es el día.
+[texto] Ella se rió, aunque no entendió la broma. Había caminado desde el puerto con los zapatos empapados y traía, envuelto en un pañuelo, un reloj de bolsillo que no era suyo. Lo dejó sobre el mostrador con muchísimo cuidado.
+[texto] —Mi abuelo dice que aquí lo arreglan.
+[texto] —¡Qué optimista! —exclamó Ibáñez—. ¿Y no te dijo cuánto tardo?
+[texto] —Dijo que usted tarda lo que tarda.
+[texto] El viejo levantó la tapa con la uña. Bajo el cristal rayado, la aguja temblaba como un pez fuera del agua. Tomó la lupa, frunció el ceño y guardó silencio durante un minuto larguísimo. Después sopló, apenas, y el mecanismo dio un único latido.
+[texto] —Está vivo —murmuró—. Eso ya es bastante.
+[texto] Afuera, el tranvía pasó haciendo vibrar los vidrios. La niña contó las campanadas: once, doce, trece. Pensó que había oído mal, pero no se atrevió a decirlo.

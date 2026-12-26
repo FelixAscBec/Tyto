@@ -6,7 +6,6 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use clap::{Args, ValueEnum};
 use image::{DynamicImage, ImageDecoder, ImageReader, RgbImage};
 use ndarray::Axis;
 use oar_ocr::models::detection::db::DbGeometry;
@@ -22,7 +21,8 @@ const RENGLONES_POR_LOTE: usize = 8;
 /// Mínimo de renglones a cada lado para creer que la foto trae dos páginas.
 const RENGLONES_POR_PAGINA: usize = 5;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
 #[serde(rename_all = "lowercase")]
 pub enum Modelo {
     Small,
@@ -39,20 +39,33 @@ impl Modelo {
 }
 
 /// Cómo leer las fotos.
-#[derive(Debug, Clone, Copy, PartialEq, Args, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "cli", derive(clap::Args))]
 pub struct Ajustes {
-    #[arg(long, value_enum, default_value = "small")]
+    #[cfg_attr(feature = "cli", arg(long, value_enum, default_value = "small"))]
     pub modelo: Modelo,
-    /// Endereza las hojas curvas antes de leer.
-    #[arg(long)]
+    /// Lee la foto tal como viene. Sin esto, primero se endereza la hoja.
+    #[cfg_attr(feature = "cli", arg(long = "sin-aplanar", action = clap::ArgAction::SetFalse))]
     pub aplanar: bool,
     /// Vuelve a intentar los renglones que el detector descartó por estar pegados a otros.
-    #[arg(long)]
+    #[cfg_attr(feature = "cli", arg(long))]
     pub densos: bool,
     /// Qué tan seguro debe estar el detector para aceptar un renglón. Más bajo pierde menos
     /// renglones, pero desde 0.3 empieza a leer manchas.
-    #[arg(long, default_value_t = 0.5)]
+    #[cfg_attr(feature = "cli", arg(long, default_value_t = 0.5))]
     pub minimo_renglon: f32,
+}
+
+impl Default for Ajustes {
+    /// Los que mejor resultaron en la fase 0.
+    fn default() -> Self {
+        Self {
+            modelo: Modelo::Small,
+            aplanar: true,
+            densos: false,
+            minimo_renglon: 0.5,
+        }
+    }
 }
 
 /// Una letra leída, con lo seguro que está el modelo de ella.
@@ -74,6 +87,8 @@ pub struct Palabra {
     pub letras: Vec<Letra>,
     /// Igual que `omitida_antes`, pero después de la última letra.
     pub omitida_al_final: f32,
+    /// Lugar en la imagen.
+    pub caja: Caja,
 }
 
 impl Palabra {
@@ -105,6 +120,61 @@ impl Renglon {
     pub fn texto(&self) -> String {
         let palabras: Vec<String> = self.palabras.iter().map(Palabra::texto).collect();
         palabras.join(" ")
+    }
+
+    /// Orilla izquierda, arriba, orilla derecha y abajo.
+    pub fn caja(&self) -> Caja {
+        Caja::que_rodea(&self.esquinas)
+    }
+
+    /// Altura del renglón, aunque esté inclinado.
+    pub fn alto(&self) -> f32 {
+        let [a, b, c, d] = self.esquinas;
+        ((d.1 - a.1).abs() + (c.1 - b.1).abs()) / 2.0
+    }
+}
+
+/// Un rectángulo derecho dentro de la imagen de la página.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Caja {
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+}
+
+impl Caja {
+    pub fn que_rodea(puntos: &[(f32, f32)]) -> Self {
+        let de = |lado: fn(&(f32, f32)) -> f32, mejor: fn(f32, f32) -> f32| {
+            puntos.iter().map(lado).reduce(mejor).unwrap_or_default()
+        };
+        Self {
+            x0: de(|p| p.0, f32::min),
+            y0: de(|p| p.1, f32::min),
+            x1: de(|p| p.0, f32::max),
+            y1: de(|p| p.1, f32::max),
+        }
+    }
+
+    pub fn contiene(&self, (x, y): (f32, f32)) -> bool {
+        (self.x0..=self.x1).contains(&x) && (self.y0..=self.y1).contains(&y)
+    }
+
+    pub fn area(&self) -> f32 {
+        (self.x1 - self.x0).max(0.0) * (self.y1 - self.y0).max(0.0)
+    }
+
+    pub fn centro(&self) -> (f32, f32) {
+        ((self.x0 + self.x1) / 2.0, (self.y0 + self.y1) / 2.0)
+    }
+
+    pub fn unir(&self, otra: &Caja) -> Caja {
+        Caja {
+            x0: self.x0.min(otra.x0),
+            y0: self.y0.min(otra.y0),
+            x1: self.x1.max(otra.x1),
+            y1: self.y1.max(otra.y1),
+        }
     }
 }
 
@@ -211,7 +281,13 @@ impl Lector {
         Ok(vec![mitad(0, corte), mitad(corte, ancho - corte)])
     }
 
+    /// Lee una página de una sola columna, de arriba abajo.
     pub fn leer(&self, imagen: &RgbImage) -> Result<Vec<Renglon>> {
+        self.leer_trozos(imagen).map(ordenar)
+    }
+
+    /// Lee los trozos de renglón tal como los encuentra el detector, sin ordenarlos.
+    pub fn leer_trozos(&self, imagen: &RgbImage) -> Result<Vec<Renglon>> {
         let detecciones = self
             .detector
             .predict_refs(&[imagen])?
@@ -254,22 +330,21 @@ impl Lector {
                 let ocupado = (48.0 * proporcion(&i)).ceil().min(ancho_del_lote) / ancho_del_lote;
                 let (letras, final_) =
                     decodificar(&probabilidades, pasos, &self.alfabeto, ocupado.max(1e-3));
-                leidos[i] = Some(separar_palabras(letras, final_));
+                leidos[i] = Some(separar_palabras(letras, final_, &esquinas_de(&trozos[i].0)));
             }
         }
 
-        let renglones = trozos
+        Ok(trozos
             .iter()
             .zip(leidos)
             .filter_map(|((esquinas, _), palabras)| {
                 let palabras = palabras.filter(|p| !p.is_empty())?;
                 Some(Renglon {
-                    esquinas: esquinas.map(|p| (p.x, p.y)),
+                    esquinas: esquinas_de(esquinas),
                     palabras,
                 })
             })
-            .collect();
-        Ok(ordenar(renglones))
+            .collect())
     }
 }
 
@@ -279,6 +354,22 @@ fn alfabeto(diccionario: &[String]) -> Vec<char> {
         .chain(diccionario.iter().filter_map(|l| l.chars().next()))
         .chain(std::iter::once(' '))
         .collect()
+}
+
+fn esquinas_de(puntos: &[Point; 4]) -> [(f32, f32); 4] {
+    puntos.each_ref().map(|p| (p.x, p.y))
+}
+
+/// Lugar de una letra dentro de su trozo, que puede estar inclinado.
+fn caja_de_la_letra(letra: &Letra, [a, b, c, d]: &[(f32, f32); 4]) -> Caja {
+    let entre =
+        |p: &(f32, f32), q: &(f32, f32), t: f32| (p.0 + (q.0 - p.0) * t, p.1 + (q.1 - p.1) * t);
+    Caja::que_rodea(&[
+        entre(a, b, letra.desde),
+        entre(a, b, letra.hasta),
+        entre(d, c, letra.desde),
+        entre(d, c, letra.hasta),
+    ])
 }
 
 fn cuatro_esquinas(caja: &BoundingBox) -> [Point; 4] {
@@ -372,27 +463,30 @@ fn alternativa(fila: &[f32], elegida: usize, alfabeto: &[char]) -> Option<(char,
     (p >= 0.01).then(|| (alfabeto[i], p))
 }
 
-fn separar_palabras(letras: Vec<Letra>, al_final: f32) -> Vec<Palabra> {
+fn separar_palabras(letras: Vec<Letra>, al_final: f32, esquinas: &[(f32, f32); 4]) -> Vec<Palabra> {
     let mut palabras = Vec::new();
     let mut actual: Vec<Letra> = Vec::new();
+    let mut cerrar = |letras: Vec<Letra>, omitida_al_final| {
+        let caja = letras
+            .iter()
+            .map(|l| caja_de_la_letra(l, esquinas))
+            .reduce(|a, b| a.unir(&b));
+        if let Some(caja) = caja {
+            palabras.push(Palabra {
+                letras,
+                omitida_al_final,
+                caja,
+            });
+        }
+    };
     for letra in letras {
         if letra.c.is_whitespace() {
-            if !actual.is_empty() {
-                palabras.push(Palabra {
-                    letras: std::mem::take(&mut actual),
-                    omitida_al_final: letra.omitida_antes,
-                });
-            }
+            cerrar(std::mem::take(&mut actual), letra.omitida_antes);
         } else {
             actual.push(letra);
         }
     }
-    if !actual.is_empty() {
-        palabras.push(Palabra {
-            letras: actual,
-            omitida_al_final: al_final,
-        });
-    }
+    cerrar(actual, al_final);
     palabras
 }
 
@@ -467,40 +561,59 @@ pub fn renglones_perdidos(renglones: &[Renglon]) -> usize {
 
 /// Orden de lectura para una sola columna: de arriba abajo y de izquierda a derecha.
 ///
-/// Si el detector partió un renglón en trozos, los vuelve a juntar.
-fn ordenar(mut trozos: Vec<Renglon>) -> Vec<Renglon> {
-    let centro = |r: &Renglon| r.esquinas.iter().map(|p| p.1).sum::<f32>() / 4.0;
-    let izquierda = |r: &Renglon| r.esquinas.iter().map(|p| p.0).fold(f32::MAX, f32::min);
-    let alto = |r: &Renglon| {
-        let [a, b, c, d] = r.esquinas;
-        ((d.1 - a.1).abs() + (c.1 - b.1).abs()) / 2.0
+/// Si el detector partió un renglón en trozos, los vuelve a juntar. En una foto inclinada el final
+/// de un renglón queda a la altura del principio del siguiente, así que no basta con comparar la
+/// altura: un trozo sigue a otro si empieza donde el otro termina.
+pub fn ordenar(mut trozos: Vec<Renglon>) -> Vec<Renglon> {
+    let medio = |a: (f32, f32), b: (f32, f32)| ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+    let inicio = |r: &Renglon| medio(r.esquinas[0], r.esquinas[3]);
+    let fin = |r: &Renglon| medio(r.esquinas[1], r.esquinas[2]);
+    let mediana = |mut valores: Vec<f32>| {
+        valores.sort_by(f32::total_cmp);
+        valores.get(valores.len() / 2).copied().unwrap_or_default()
     };
-    if trozos.is_empty() {
-        return trozos;
-    }
-    let mut altos: Vec<f32> = trozos.iter().map(alto).collect();
-    altos.sort_by(f32::total_cmp);
-    let tolerancia = altos[altos.len() / 2] * 0.5;
+    let alto = mediana(trozos.iter().map(Renglon::alto).collect());
 
-    trozos.sort_by(|a, b| centro(a).total_cmp(&centro(b)));
-    let mut grupos: Vec<Vec<Renglon>> = Vec::new();
+    trozos.sort_by(|a, b| inicio(a).0.total_cmp(&inicio(b).0));
+    let mut filas: Vec<Vec<Renglon>> = Vec::new();
     for trozo in trozos {
-        match grupos.last_mut() {
-            Some(grupo) if (centro(&trozo) - centro(&grupo[0])).abs() < tolerancia => {
-                grupo.push(trozo)
-            }
-            _ => grupos.push(vec![trozo]),
+        let (x, y) = inicio(&trozo);
+        let vecina = filas
+            .iter_mut()
+            .filter_map(|fila| {
+                let (fin_x, fin_y) = fin(fila.last()?);
+                let salto = (y - fin_y).abs();
+                (fin_x < x + alto && salto < alto * 0.5).then_some((salto, fila))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        match vecina {
+            Some((_, fila)) => fila.push(trozo),
+            None => filas.push(vec![trozo]),
         }
     }
-    grupos
+
+    // Se compara la altura que tendría cada fila en la orilla izquierda.
+    let inclinacion = mediana(
+        filas
+            .iter()
+            .flatten()
+            .filter(|r| fin(r).0 - inicio(r).0 > alto * 3.0)
+            .map(|r| (fin(r).1 - inicio(r).1) / (fin(r).0 - inicio(r).0))
+            .collect(),
+    );
+    let altura = |fila: &[Renglon]| {
+        let (x, y) = inicio(&fila[0]);
+        y - x * inclinacion
+    };
+    filas.sort_by(|a, b| altura(a).total_cmp(&altura(b)));
+    filas
         .into_iter()
-        .map(|mut grupo| {
-            grupo.sort_by(|a, b| izquierda(a).total_cmp(&izquierda(b)));
-            let primero = grupo[0].esquinas;
-            let ultimo = grupo[grupo.len() - 1].esquinas;
+        .map(|fila| {
+            let primero = fila[0].esquinas;
+            let ultimo = fila[fila.len() - 1].esquinas;
             Renglon {
                 esquinas: [primero[0], ultimo[1], ultimo[2], primero[3]],
-                palabras: grupo.into_iter().flat_map(|r| r.palabras).collect(),
+                palabras: fila.into_iter().flat_map(|r| r.palabras).collect(),
             }
         })
         .collect()
@@ -522,7 +635,7 @@ pub fn abrir_foto(ruta: &Path) -> Result<RgbImage> {
 }
 
 #[cfg(test)]
-mod pruebas {
+pub(crate) mod pruebas {
     use super::*;
 
     const ABC: [char; 4] = ['\0', 'a', 'b', ' '];
@@ -586,28 +699,37 @@ mod pruebas {
             0.0, 0.0, 1.0, 0.0,
         ];
         let (letras, final_) = decodificar(&p, 3, &ABC, 1.0);
-        let palabras = separar_palabras(letras, final_);
+        let esquinas = [(0.0, 0.0), (30.0, 0.0), (30.0, 10.0), (0.0, 10.0)];
+        let palabras = separar_palabras(letras, final_, &esquinas);
         let textos: Vec<String> = palabras.iter().map(Palabra::texto).collect();
         assert_eq!(textos, ["a", "b"]);
+        assert_eq!(palabras[1].caja.x0, 20.0);
     }
 
-    fn trozo(texto: &str, x: f32, y: f32) -> Renglon {
+    /// Un renglón de prueba: cada letra mide 10 de ancho y 20 de alto.
+    pub(crate) fn renglon(texto: &str, x: f32, y: f32) -> Renglon {
+        let total = texto.chars().count() as f32;
+        let esquinas = [
+            (x, y),
+            (x + total * 10.0, y),
+            (x + total * 10.0, y + 20.0),
+            (x, y + 20.0),
+        ];
+        let letras = texto
+            .chars()
+            .enumerate()
+            .map(|(i, c)| Letra {
+                c,
+                confianza: 1.0,
+                alternativa: None,
+                omitida_antes: 0.0,
+                desde: i as f32 / total,
+                hasta: (i + 1) as f32 / total,
+            })
+            .collect();
         Renglon {
-            esquinas: [(x, y), (x + 40.0, y), (x + 40.0, y + 20.0), (x, y + 20.0)],
-            palabras: vec![Palabra {
-                letras: texto
-                    .chars()
-                    .map(|c| Letra {
-                        c,
-                        confianza: 1.0,
-                        alternativa: None,
-                        omitida_antes: 0.0,
-                        desde: 0.0,
-                        hasta: 1.0,
-                    })
-                    .collect(),
-                omitida_al_final: 0.0,
-            }],
+            esquinas,
+            palabras: separar_palabras(letras, 0.0, &esquinas),
         }
     }
 
@@ -631,7 +753,8 @@ mod pruebas {
 
     #[test]
     fn nota_el_hueco_de_un_renglon_perdido() {
-        let en = |ys: &[f32]| -> Vec<Renglon> { ys.iter().map(|y| trozo("a", 0.0, *y)).collect() };
+        let en =
+            |ys: &[f32]| -> Vec<Renglon> { ys.iter().map(|y| renglon("a", 0.0, *y)).collect() };
         assert_eq!(renglones_perdidos(&en(&[0., 30., 60., 90., 120.])), 0);
         assert_eq!(
             renglones_perdidos(&en(&[0., 30., 90., 120., 150., 180.])),
@@ -642,11 +765,35 @@ mod pruebas {
     #[test]
     fn junta_los_trozos_del_mismo_renglon() {
         let renglones = ordenar(vec![
-            trozo("tres", 0.0, 40.0),
-            trozo("dos", 60.0, 3.0),
-            trozo("uno", 0.0, 0.0),
+            renglon("tres", 0.0, 40.0),
+            renglon("dos", 60.0, 3.0),
+            renglon("uno", 0.0, 0.0),
         ]);
         let textos: Vec<String> = renglones.iter().map(Renglon::texto).collect();
         assert_eq!(textos, ["uno dos", "tres"]);
+    }
+
+    #[test]
+    fn no_mezcla_renglones_de_una_foto_inclinada() {
+        // Baja 1 por cada 10 a la derecha: «b» queda a la misma altura que «c».
+        let inclinado = |texto: &str, x: f32, y: f32| {
+            let mut r = renglon(texto, x, y + x * 0.1);
+            let caida = (r.esquinas[1].0 - x) * 0.1;
+            r.esquinas[1].1 += caida;
+            r.esquinas[2].1 += caida;
+            r
+        };
+        let renglones = ordenar(vec![
+            inclinado("cccccccccccccc", 0.0, 30.0),
+            inclinado("bbbbbbbbbbbbbb", 200.0, 0.0),
+            inclinado("dddddddddddddd", 200.0, 30.0),
+            inclinado("aaaaaaaaaaaaaa", 40.0, 0.0),
+        ]);
+        let textos: Vec<String> = renglones
+            .iter()
+            .map(|r| r.texto().chars().filter(|c| *c != ' ').collect::<String>())
+            .map(|t| [&t[..1], &t[t.len() - 1..]].concat())
+            .collect();
+        assert_eq!(textos, ["ab", "cd"]);
     }
 }

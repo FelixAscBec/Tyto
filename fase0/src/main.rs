@@ -3,9 +3,7 @@
 //! En pantalla solo salen cifras. El texto de los libros se guarda en `resultados/`, fuera de git.
 
 mod degradar;
-mod dudas;
 mod metricas;
-mod ocr;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -15,20 +13,26 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use degradar::Dano;
-use dudas::{Diccionario, LETRA_DUDOSA, LETRA_OMITIDA, SEGURA, formas_completas, sin_puntuacion};
-use metricas::{Paso, alinear_palabras, comparar_letras};
-use ocr::{Ajustes, Lector, Modelo, Renglon, abrir_foto, renglones_perdidos};
+use image::RgbImage;
+use metricas::{Paso, alinear_palabras, comparar_letras, normalizar};
 use serde::{Deserialize, Serialize};
+use tyto_nucleo::disposicion::Tipo;
+use tyto_nucleo::dudas::{
+    Diccionario, LETRA_DUDOSA, LETRA_OMITIDA, SEGURA, formas_completas, sin_puntuacion,
+};
+use tyto_nucleo::libro::{LectorDeLibros, Libro};
+use tyto_nucleo::ocr::{Ajustes, Lector, Renglon, abrir_foto, renglones_perdidos};
+use tyto_nucleo::parrafos::Parrafo;
+use tyto_nucleo::pdf::ArchivoPdf;
 
 #[derive(Parser)]
 #[command(version, about)]
 struct Opciones {
     #[command(subcommand)]
     orden: Orden,
-    #[arg(long, global = true, default_value = "modelos")]
-    modelos: PathBuf,
-    #[arg(long, global = true, default_value = "diccionario")]
-    diccionario: PathBuf,
+    /// Carpeta con los modelos y el diccionario.
+    #[arg(long, global = true, default_value = "recursos")]
+    recursos: PathBuf,
 }
 
 #[derive(Subcommand)]
@@ -38,7 +42,7 @@ enum Orden {
         carpeta: PathBuf,
         #[command(flatten)]
         ajustes: Ajustes,
-        #[arg(long, default_value = "resultados/lecturas")]
+        #[arg(long, default_value = "fase0/resultados/lecturas")]
         salida: PathBuf,
     },
     /// Compara la lectura con la transcripción correcta: `foto.jpg` junto a `foto.txt`.
@@ -46,16 +50,30 @@ enum Orden {
         carpeta: PathBuf,
         #[command(flatten)]
         ajustes: Ajustes,
-        #[arg(long, default_value = "resultados/medicion.json")]
+        #[arg(long, default_value = "fase0/resultados/medicion.json")]
         salida: PathBuf,
     },
+    /// Arma los párrafos de un PDF o de una carpeta de fotos, como si fueran páginas seguidas.
+    Libro {
+        origen: PathBuf,
+        /// Primera página del PDF, contando desde 1.
+        #[arg(long, default_value_t = 1)]
+        desde: usize,
+        /// Cuántas páginas leer.
+        #[arg(long)]
+        paginas: Option<usize>,
+        #[arg(long, default_value = "fase0/resultados/libro.txt")]
+        salida: PathBuf,
+    },
+    /// Compara los párrafos de cada foto con los correctos: `foto.jpg` junto a `foto.parrafos.txt`.
+    Parrafos { carpeta: PathBuf },
     /// Prueba varios umbrales de duda con lo que guardó `medir`.
     Umbral { mediciones: Vec<PathBuf> },
     /// Crea fotos simuladas a partir de páginas limpias en PNG.
     Degradar { limpias: PathBuf, salida: PathBuf },
     /// Lee la página de muestra y falla si el resultado no es bueno. Sirve para probar cada sistema.
     Humo {
-        #[arg(long, default_value = "muestra")]
+        #[arg(long, default_value = "fase0/muestra")]
         muestra: PathBuf,
         /// Error máximo aceptado, en porcentaje de letras.
         #[arg(long, default_value_t = 2.0)]
@@ -120,16 +138,17 @@ fn main() -> Result<()> {
             println!("\nDetalle en {}", salida.display());
             Ok(())
         }
+        Orden::Libro {
+            origen,
+            desde,
+            paginas,
+            salida,
+        } => libro(&opciones, origen, *desde, *paginas, salida),
+        Orden::Parrafos { carpeta } => parrafos(&opciones, carpeta).map(|_| ()),
         Orden::Umbral { mediciones } => umbral(mediciones),
         Orden::Degradar { limpias, salida } => simular(limpias, salida),
         Orden::Humo { muestra, maximo } => {
-            let ajustes = Ajustes {
-                modelo: Modelo::Small,
-                aplanar: true,
-                densos: false,
-                minimo_renglon: 0.5,
-            };
-            let paginas = medir(&opciones, muestra, ajustes)?;
+            let paginas = medir(&opciones, muestra, Ajustes::default())?;
             let error = porcentaje(
                 paginas.iter().map(|p| p.errores).sum(),
                 paginas.iter().map(|p| p.letras).sum(),
@@ -137,8 +156,12 @@ fn main() -> Result<()> {
             if error > *maximo {
                 bail!("error de {error:.2} %, el máximo es {maximo:.2} %");
             }
+            println!();
+            if !parrafos(&opciones, muestra)? {
+                bail!("los párrafos de la muestra no salieron como se espera");
+            }
             println!(
-                "\nEl OCR funciona en {} {}",
+                "\nLa lectura funciona en {} {}",
                 std::env::consts::OS,
                 std::env::consts::ARCH
             );
@@ -148,8 +171,8 @@ fn main() -> Result<()> {
 }
 
 fn leer(opciones: &Opciones, carpeta: &Path, ajustes: Ajustes, salida: &Path) -> Result<()> {
-    let lector = Lector::nuevo(&opciones.modelos, ajustes)?;
-    let diccionario = Diccionario::abrir(&opciones.diccionario)?;
+    let lector = Lector::nuevo(&opciones.recursos.join("modelos"), ajustes)?;
+    let diccionario = Diccionario::abrir(&opciones.recursos.join("diccionario"))?;
     fs::create_dir_all(salida)?;
     println!(
         "{:<20} {:>7} {:>9} {:>8} {:>14} {:>12} {:>9} {:>8}",
@@ -226,8 +249,8 @@ fn leer_foto(lector: &Lector, ruta: &Path) -> Result<(Vec<Lectura>, f64)> {
 
 fn medir(opciones: &Opciones, carpeta: &Path, ajustes: Ajustes) -> Result<Vec<Pagina>> {
     let inicio = Instant::now();
-    let lector = Lector::nuevo(&opciones.modelos, ajustes)?;
-    let diccionario = Diccionario::abrir(&opciones.diccionario)?;
+    let lector = Lector::nuevo(&opciones.recursos.join("modelos"), ajustes)?;
+    let diccionario = Diccionario::abrir(&opciones.recursos.join("diccionario"))?;
     println!(
         "Modelo {}, cargado en {:.1} s. Signo ¡ en su alfabeto: {}",
         ajustes.modelo.nombre(),
@@ -293,8 +316,8 @@ fn comparar(
     let letras = comparar_letras(correcto, &leido.join("\n"));
 
     let formas = formas_completas(renglones);
-    let correctas: Vec<String> = correcto.split_whitespace().map(String::from).collect();
-    let leidas: Vec<String> = formas.iter().map(|(p, _)| p.texto()).collect();
+    let correctas: Vec<String> = correcto.split_whitespace().map(normalizar).collect();
+    let leidas: Vec<String> = formas.iter().map(|(p, _)| normalizar(&p.texto())).collect();
     let mut perdidas = 0;
     let mut palabras = Vec::new();
     for paso in alinear_palabras(&correctas, &leidas) {
@@ -421,6 +444,140 @@ fn umbral(mediciones: &[PathBuf]) -> Result<()> {
         });
     }
     Ok(())
+}
+
+fn libro(
+    opciones: &Opciones,
+    origen: &Path,
+    desde: usize,
+    cuantas: Option<usize>,
+    salida: &Path,
+) -> Result<()> {
+    let lector = LectorDeLibros::abrir(&opciones.recursos, Ajustes::default())?;
+    let mut libro = Libro::default();
+    let mut leer = |titulo: String, foto: RgbImage| -> Result<()> {
+        let inicio = Instant::now();
+        let antes = libro.parrafos().len();
+        for (_, pagina) in lector.leer(foto)? {
+            let tipos: Vec<String> = pagina
+                .bloques
+                .iter()
+                .map(|b| format!("{:?}", b.tipo))
+                .collect();
+            let huecos = pagina.renglones_perdidos;
+            let cambio = libro.agregar(pagina.bloques, &lector.diccionario);
+            println!(
+                "{titulo:<16} párrafos {antes:>3} → {:<3} cambia desde {cambio:>3}  huecos {huecos}  {:>4.1} s  {}",
+                libro.parrafos().len(),
+                inicio.elapsed().as_secs_f64(),
+                resumir(&tipos)
+            );
+        }
+        Ok(())
+    };
+    if origen.is_dir() {
+        for ruta in fotos(origen)?
+            .into_iter()
+            .skip(desde - 1)
+            .take(cuantas.unwrap_or(usize::MAX))
+        {
+            leer(nombre(&ruta), abrir_foto(&ruta)?)?;
+        }
+    } else {
+        let pdf = ArchivoPdf::abrir(origen)?;
+        let hasta = cuantas.map_or(pdf.paginas(), |n| (desde - 1 + n).min(pdf.paginas()));
+        for i in desde - 1..hasta {
+            leer(format!("página {}", i + 1), pdf.imagen(i)?)?;
+        }
+    }
+    if let Some(carpeta) = salida.parent() {
+        fs::create_dir_all(carpeta)?;
+    }
+    fs::write(salida, escribir(libro.parrafos()))?;
+    println!(
+        "\n{} párrafos en {}",
+        libro.parrafos().len(),
+        salida.display()
+    );
+    Ok(())
+}
+
+/// «Texto Texto Texto Nota» se ve como «Texto×3 Nota».
+fn resumir(tipos: &[String]) -> String {
+    let grupos: Vec<String> = tipos
+        .chunk_by(|a, b| a == b)
+        .map(|g| match g.len() {
+            1 => g[0].clone(),
+            n => format!("{}×{n}", g[0]),
+        })
+        .collect();
+    grupos.join(" ")
+}
+
+fn escribir(parrafos: &[Parrafo]) -> String {
+    parrafos
+        .iter()
+        .map(|p| format!("[{}] {}\n", nombre_del_tipo(p.tipo), p.texto()))
+        .collect()
+}
+
+fn nombre_del_tipo(tipo: Tipo) -> String {
+    match serde_json::to_value(tipo) {
+        Ok(serde_json::Value::String(nombre)) => nombre,
+        _ => format!("{tipo:?}"),
+    }
+}
+
+/// Un párrafo está bien si tiene el mismo tipo y empieza y termina donde debe.
+///
+/// Devuelve si todos salieron bien.
+fn parrafos(opciones: &Opciones, carpeta: &Path) -> Result<bool> {
+    let lector = LectorDeLibros::abrir(&opciones.recursos, Ajustes::default())?;
+    println!(
+        "{:<20} {:>8} {:>8} {:>8}",
+        "foto", "bien", "esperados", "de más"
+    );
+    let (mut bien, mut esperados, mut de_mas) = (0, 0, 0);
+    for ruta in fotos(carpeta)? {
+        let esperado = ruta.with_extension("parrafos.txt");
+        if !esperado.is_file() {
+            continue;
+        }
+        let mut libro = Libro::default();
+        for (_, pagina) in lector.leer(abrir_foto(&ruta)?)? {
+            libro.agregar(pagina.bloques, &lector.diccionario);
+        }
+        let leido = escribir(libro.parrafos());
+        let salida = Path::new("fase0/resultados/parrafos");
+        fs::create_dir_all(salida)?;
+        fs::write(salida.join(format!("{}.txt", nombre(&ruta))), &leido)?;
+        let esperado = fs::read_to_string(esperado)?;
+        let leidos: Vec<&str> = leido.lines().collect();
+        // Se toleran los errores del OCR: aquí solo importa dónde se corta.
+        let aciertos = esperado
+            .lines()
+            .filter(|e| {
+                leidos.iter().any(|l| {
+                    let (tipo, texto) = e.split_once("] ").unwrap_or_default();
+                    let (otro_tipo, otro) = l.split_once("] ").unwrap_or_default();
+                    let r = comparar_letras(texto, otro);
+                    // En una línea corta, dos letras mal ya pasan del 5 %.
+                    tipo == otro_tipo && (r.errores <= 3 || porcentaje(r.errores, r.total) < 5.0)
+                })
+            })
+            .count();
+        let total = esperado.lines().count();
+        println!(
+            "{:<20} {aciertos:>8} {total:>8} {:>8}",
+            nombre(&ruta),
+            leidos.len() - aciertos
+        );
+        bien += aciertos;
+        esperados += total;
+        de_mas += leidos.len() - aciertos;
+    }
+    println!("{:<20} {bien:>8} {esperados:>8} {de_mas:>8}", "TOTAL");
+    Ok(bien == esperados && de_mas == 0)
 }
 
 fn simular(limpias: &Path, salida: &Path) -> Result<()> {

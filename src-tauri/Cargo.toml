@@ -1,0 +1,19 @@
+[package]
+name = "tyto"
+description = "Convierte fotos de un libro en texto limpio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+anyhow.workspace = true
+image.workspace = true
+serde.workspace = true
+tauri = { version = "2", features = ["protocol-asset"] }
+tauri-plugin-dialog = "2"
+tyto-nucleo.workspace = true

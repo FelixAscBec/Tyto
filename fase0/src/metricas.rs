@@ -96,8 +96,10 @@ pub fn alinear_palabras(correctas: &[String], leidas: &[String]) -> Vec<Paso> {
     })
 }
 
+/// Iguala lo que se ve idéntico en papel: los saltos de renglón y los puntos suspensivos.
 pub fn normalizar(texto: &str) -> String {
-    texto.split_whitespace().collect::<Vec<_>>().join(" ")
+    let palabras: Vec<&str> = texto.split_whitespace().collect();
+    palabras.join(" ").replace('…', "...")
 }
 
 #[cfg(test)]
@@ -120,6 +122,11 @@ mod pruebas {
     #[test]
     fn los_saltos_de_renglon_no_son_errores() {
         assert_eq!(comparar_letras("uno\ndos", "uno  dos").errores, 0);
+    }
+
+    #[test]
+    fn los_puntos_suspensivos_se_escriben_de_dos_formas() {
+        assert_eq!(comparar_letras("soñadora…", "soñadora...").errores, 0);
     }
 
     #[test]

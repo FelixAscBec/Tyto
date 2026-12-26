@@ -74,34 +74,14 @@ pub fn formas_completas(renglones: &[Renglon]) -> Vec<(&Palabra, String)> {
 }
 
 #[cfg(test)]
-mod pruebas {
+pub(crate) mod pruebas {
     use super::*;
-    use crate::ocr::Letra;
 
     fn renglon(texto: &str) -> Renglon {
-        Renglon {
-            esquinas: [(0.0, 0.0); 4],
-            palabras: texto
-                .split(' ')
-                .map(|p| Palabra {
-                    letras: p
-                        .chars()
-                        .map(|c| Letra {
-                            c,
-                            confianza: 1.0,
-                            alternativa: None,
-                            omitida_antes: 0.0,
-                            desde: 0.0,
-                            hasta: 1.0,
-                        })
-                        .collect(),
-                    omitida_al_final: 0.0,
-                })
-                .collect(),
-        }
+        crate::ocr::pruebas::renglon(texto, 0.0, 0.0)
     }
 
-    fn diccionario() -> Diccionario {
+    pub(crate) fn diccionario() -> Diccionario {
         let aff = "SET UTF-8\n";
         let dic = "4\nmontaña\ndijo\npasa\nrespondió\n";
         Diccionario(Dictionary::new(aff, dic).unwrap())

@@ -16,7 +16,19 @@
   first-line-indent: (amount: 1.3em, all: true),
 )
 #let sin-sangria = (amount: 0pt, all: true)
-#set page(width: 140mm, height: 210mm, margin: (x: 18mm, top: 21mm, bottom: 20mm))
+
+#let margenes = libro.ajustes.margenes
+#let interior = margenes.interior * 1mm
+#let exterior = margenes.exterior * 1mm
+#let superior = margenes.superior * 1mm
+#let inferior = margenes.inferior * 1mm
+#set page(
+  width: 140mm,
+  height: 210mm,
+  margin: (inside: interior, outside: exterior, top: superior, bottom: inferior),
+)
+#let ancho-del-texto = 140mm - interior - exterior
+#let alto-del-texto = 210mm - superior - inferior
 
 // Portada
 
@@ -53,14 +65,60 @@
 
 // Cuerpo
 
-#let notas(nota) = footnote(
-  numbering: (..) => nota.llamada,
-  nota.parrafos.map(p => [#p]).join(parbreak()),
-)
+#let letras(tramo) = {
+  let cuerpo = [#tramo.texto]
+  if tramo.cursiva { cuerpo = emph(cuerpo) }
+  if tramo.negrita { cuerpo = strong(cuerpo) }
+  cuerpo
+}
+#let parrafos(nota) = nota.parrafos.map(p => p.map(letras).join()).join(parbreak())
+
+#let al-final = libro.ajustes.notas_al_final
+#let destino(numero) = label("nota-" + str(numero))
+#let origen(numero) = label("llamada-" + str(numero))
+
+#let llamada(nota) = if al-final {
+  [#super(link(destino(nota.numero), nota.llamada))#origen(nota.numero)]
+} else {
+  footnote(numbering: (..) => nota.llamada, parrafos(nota))
+}
 #let trozos(lista) = {
   for trozo in lista {
-    if trozo.clase == "texto" [#trozo.texto] else { notas(trozo.nota) }
+    if trozo.clase == "texto" { letras(trozo) } else { llamada(trozo.nota) }
   }
+}
+
+#let lados = (izquierda: left, centro: center, derecha: right, justificado: left)
+
+// Pone el estilo que eligió quien revisó. Un renglón corto no se estira, y centrado no lleva sangría.
+#let con-estilo(estilo, cuerpo) = {
+  if estilo.alineacion == none and estilo.sangria == none and not estilo.espacio {
+    return par(cuerpo)
+  }
+  let alineacion = if estilo.alineacion == none { "justificado" } else { estilo.alineacion }
+  let al-lado = alineacion in ("centro", "derecha")
+  let sangria = if estilo.sangria != none { estilo.sangria } else if al-lado { "ninguna" } else {
+    "primera"
+  }
+  block(
+    width: 100%,
+    above: if estilo.espacio { 2em } else { auto },
+    inset: if sangria == "bloque" { (x: 1.8em) } else { 0pt },
+    {
+      set align(lados.at(alineacion))
+      set par(
+        justify: alineacion == "justificado",
+        first-line-indent: if sangria == "primera" { (amount: 1.3em, all: true) } else {
+          sin-sangria
+        },
+      )
+      par(cuerpo)
+    },
+  )
+}
+
+#let titulo-alineado(alineacion, cuerpo) = {
+  align(if alineacion == none { center } else { lados.at(alineacion) }, cuerpo)
 }
 
 // Lo que cabe en un renglón, sin partir palabras.
@@ -96,14 +154,17 @@
   set text(size: 17pt, weight: "semibold", hyphenate: false)
   set par(justify: false, first-line-indent: sin-sangria, leading: 0.5em)
   v(22mm)
-  block(width: 100%, align(center, it.body))
+  block(width: 100%, it.body)
   v(11mm)
 }
-#show heading.where(level: 2): it => {
-  set text(size: 11.5pt, weight: "semibold", hyphenate: false)
+#let titulo-menor(it, ..letra) = {
+  set text(hyphenate: false, ..letra)
   set par(justify: false, first-line-indent: sin-sangria)
-  block(width: 100%, above: 1.6em, below: 0.9em, sticky: true, align(center, it.body))
+  block(width: 100%, above: 1.6em, below: 0.9em, sticky: true, it.body)
 }
+#show heading.where(level: 2): it => titulo-menor(it, size: 11.5pt, weight: "semibold")
+#show heading.where(level: 3): it => titulo-menor(it, size: 10.5pt, weight: "regular", style: "italic")
+#show heading.where(level: 4): it => titulo-menor(it, size: 10pt, weight: "regular")
 #set footnote.entry(separator: line(length: 25%, stroke: 0.4pt), gap: 0.5em, indent: 0pt)
 #show footnote.entry: set text(size: 8.5pt)
 #show footnote.entry: set par(first-line-indent: sin-sangria)
@@ -115,6 +176,11 @@
 }
 
 #let con-titulo = libro.capitulos.filter(c => c.titulo.len() > 0)
+
+#let capitulo-nuevo(nombre, alineacion, cuerpo) = {
+  [#metadata(nombre) <capitulo>]
+  heading(level: 1, titulo-alineado(alineacion, cuerpo))
+}
 
 #if not libro.solo_portada {
   if con-titulo.len() > 1 {
@@ -131,29 +197,65 @@
   for capitulo in libro.capitulos {
     pagebreak(weak: true)
     if capitulo.titulo.len() > 0 {
-      [#metadata(capitulo.nombre) <capitulo>]
-      heading(level: 1, capitulo.titulo.map(trozos).join(linebreak()))
+      capitulo-nuevo(
+        capitulo.nombre,
+        capitulo.alineacion,
+        capitulo.titulo.map(trozos).join(linebreak()),
+      )
     }
     for pieza in capitulo.piezas {
       if pieza.clase == "parrafo" {
-        par(trozos(pieza.trozos))
+        con-estilo(pieza.estilo, trozos(pieza.trozos))
       } else if pieza.clase == "subtitulo" {
-        heading(level: 2, trozos(pieza.trozos))
+        heading(
+          level: pieza.nivel,
+          titulo-alineado(pieza.estilo.alineacion, trozos(pieza.trozos)),
+        )
       } else if pieza.clase == "figura" {
         // Ninguna imagen es más alta que la página.
-        let ancho = calc.min(104mm * pieza.ancho, 140mm / pieza.proporcion)
+        let ancho = calc.min(
+          ancho-del-texto * pieza.ancho,
+          alto-del-texto * 0.82 / pieza.proporcion,
+        )
+        let lado = pieza.estilo.alineacion
+        show figure: set align(if lado == none { center } else { lados.at(lado) })
         figure(
           image("imagenes/" + str(pieza.imagen) + ".jpg", width: ancho, alt: pieza.descripcion),
           caption: if pieza.pie.len() > 0 { trozos(pieza.pie) },
           numbering: none,
         )
-      } else if pieza.clase == "nota_suelta" {
+      } else if pieza.clase == "nota_suelta" and not al-final {
         set text(size: 8.5pt)
         set par(first-line-indent: sin-sangria)
         block(above: 1.1em, below: 1.1em, inset: (left: 1.3em), {
           if pieza.nota.llamada != "" [#pieza.nota.llamada ]
-          pieza.nota.parrafos.map(p => [#p]).join(parbreak())
+          parrafos(pieza.nota)
         })
+      }
+    }
+  }
+
+  if al-final and libro.notas.len() > 0 {
+    pagebreak(weak: true)
+    capitulo-nuevo("Notas", none, [Notas])
+    set text(size: 9pt)
+    set par(first-line-indent: sin-sangria)
+    for capitulo in libro.notas {
+      if capitulo.capitulo != "" {
+        block(
+          above: 1.6em,
+          below: 0.9em,
+          sticky: true,
+          text(weight: "semibold", hyphenate: false, capitulo.capitulo),
+        )
+      }
+      for (nota, enlazada) in capitulo.notas {
+        let numero = if enlazada { link(origen(nota.numero), nota.llamada) } else { nota.llamada }
+        [#block(
+            above: 0.8em,
+            below: 0.8em,
+            grid(columns: (1.9em, 1fr), numero, parrafos(nota)),
+          )#destino(nota.numero)]
       }
     }
   }

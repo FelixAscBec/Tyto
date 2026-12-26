@@ -21,7 +21,7 @@ use typst_layout::PagedDocument;
 use typst_pdf::PdfOptions;
 use typst_render::RenderOptions;
 
-use crate::edicion::{Edicion, Portada};
+use crate::edicion::{Edicion, NotasDeCapitulo, Portada};
 
 const PLANTILLA: &str = include_str!("libro.typ");
 
@@ -86,6 +86,7 @@ fn explicar(errores: &[SourceDiagnostic]) -> anyhow::Error {
 struct Datos<'a> {
     #[serde(flatten)]
     edicion: &'a Edicion,
+    notas: Vec<NotasDeCapitulo<'a>>,
     solo_portada: bool,
 }
 
@@ -109,6 +110,7 @@ impl Taller {
             plantilla: Source::new(id, PLANTILLA.to_string()),
             datos: Bytes::new(serde_json::to_vec(&Datos {
                 edicion,
+                notas: edicion.notas_al_final(),
                 solo_portada,
             })?),
             portada: match &edicion.portada {
@@ -162,5 +164,120 @@ impl World for Taller {
 
     fn today(&self, _: Option<Duration>) -> Option<Datetime> {
         None
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    use crate::edicion::{Capitulo, Letras, Nota, Pieza, Trozo};
+    use crate::formato::{AjustesDeExportar, Alineacion, Enfasis, Estilo, Margenes, Sangria};
+
+    fn letras(texto: &str) -> Letras {
+        Letras {
+            texto: texto.to_string(),
+            ..Letras::default()
+        }
+    }
+
+    /// Un libro con todo lo que se puede elegir en el editor.
+    fn libro(ajustes: AjustesDeExportar) -> Edicion {
+        let nota = |numero: usize| Nota {
+            numero,
+            llamada: numero.to_string(),
+            parrafos: vec![vec![letras("Hijas de Zeus.")], vec![letras("Y más.")]],
+        };
+        let parrafo = |estilo| Pieza::Parrafo {
+            trozos: vec![
+                Trozo::Texto(letras("Las musas ")),
+                Trozo::Texto(Letras {
+                    texto: "de Homero".to_string(),
+                    enfasis: Enfasis {
+                        cursiva: true,
+                        negrita: true,
+                    },
+                }),
+            ],
+            estilo,
+        };
+        let mut piezas = vec![Pieza::Parrafo {
+            trozos: vec![
+                Trozo::Texto(letras("Dijo")),
+                Trozo::Nota { nota: nota(1) },
+                Trozo::Texto(letras(".")),
+            ],
+            estilo: Estilo::default(),
+        }];
+        for alineacion in [
+            Alineacion::Izquierda,
+            Alineacion::Centro,
+            Alineacion::Derecha,
+            Alineacion::Justificado,
+        ] {
+            for sangria in [Sangria::Primera, Sangria::Ninguna, Sangria::Bloque] {
+                piezas.push(parrafo(Estilo {
+                    alineacion: Some(alineacion),
+                    sangria: Some(sangria),
+                    espacio: true,
+                    ancho: None,
+                }));
+            }
+        }
+        piezas.extend((2..=4).map(|nivel| Pieza::Subtitulo {
+            nivel,
+            trozos: vec![Trozo::Texto(letras("Un apartado"))],
+            estilo: Estilo::default(),
+        }));
+        piezas.push(Pieza::NotaSuelta { nota: nota(2) });
+        Edicion {
+            titulo: "Prueba".to_string(),
+            autor: String::new(),
+            identificador: "0".repeat(32),
+            portada: Portada::Letras,
+            capitulos: vec![Capitulo {
+                nombre: "Uno".to_string(),
+                titulo: vec![vec![Trozo::Texto(letras("Uno"))]],
+                alineacion: Some(Alineacion::Izquierda),
+                piezas,
+            }],
+            imagenes: Vec::new(),
+            ajustes,
+        }
+    }
+
+    #[test]
+    fn compone_todos_los_estilos() {
+        let paginas = |notas_al_final| {
+            let ajustes = AjustesDeExportar {
+                notas_al_final,
+                ..AjustesDeExportar::default()
+            };
+            let edicion = libro(ajustes);
+            componer(&edicion, false).unwrap().pages().len()
+        };
+        // Al final, las notas van en su propia página.
+        assert_eq!(paginas(true), paginas(false) + 1);
+    }
+
+    #[test]
+    fn los_margenes_cambian_cuanto_cabe() {
+        let paginas = |margen: f32| {
+            let mut edicion = libro(AjustesDeExportar {
+                margenes: Margenes {
+                    interior: margen,
+                    exterior: margen,
+                    superior: margen,
+                    inferior: margen,
+                },
+                ..AjustesDeExportar::default()
+            });
+            let largo = Pieza::Parrafo {
+                trozos: vec![Trozo::Texto(letras(&"palabra ".repeat(3000)))],
+                estilo: Estilo::default(),
+            };
+            edicion.capitulos[0].piezas.push(largo);
+            componer(&edicion, false).unwrap().pages().len()
+        };
+        assert!(paginas(45.0) > paginas(10.0) * 2);
     }
 }

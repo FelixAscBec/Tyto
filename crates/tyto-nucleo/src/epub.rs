@@ -1,5 +1,6 @@
 //! El EPUB 3: un ZIP con el texto en XHTML, las imágenes y dos índices.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{Seek, Write};
@@ -10,7 +11,8 @@ use time::format_description::well_known::Rfc3339;
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
-use crate::edicion::{Capitulo, Edicion, Nota, Pieza, Portada, Trozo, sin_notas};
+use crate::edicion::{Capitulo, Edicion, Letras, Nota, Pieza, Portada, Trozo, sin_notas};
+use crate::formato::{Alineacion, Estilo, Sangria};
 
 /// Un archivo muy largo hace lentos a los lectores de tinta: el capítulo sigue en otro.
 const TAMANO_DE_ARCHIVO: usize = 200_000;
@@ -59,11 +61,27 @@ pub fn escribir(edicion: &Edicion, portada: &[u8], destino: impl Write + Seek) -
     Ok(())
 }
 
-/// Lo que se puede buscar en el índice.
+/// Un título que se puede buscar en el índice.
 struct Entrada {
+    /// Del 1, el del capítulo, al 4.
+    nivel: u8,
     nombre: String,
     destino: String,
-    apartados: Vec<(String, String)>,
+    dentro: Vec<Entrada>,
+}
+
+/// Mete cada título dentro del que tiene antes, si es de un nivel menor.
+fn anidar(entradas: Vec<Entrada>) -> Vec<Entrada> {
+    let mut lista: Vec<Entrada> = Vec::new();
+    for entrada in entradas {
+        let mut aqui = &mut lista;
+        while aqui.last().is_some_and(|e| e.nivel < entrada.nivel) {
+            let ultima = aqui.len() - 1;
+            aqui = &mut aqui[ultima].dentro;
+        }
+        aqui.push(entrada);
+    }
+    lista
 }
 
 #[derive(Default)]
@@ -71,9 +89,11 @@ struct Textos {
     /// Nombre y contenido, en orden de lectura.
     archivos: Vec<(String, String)>,
     entradas: Vec<Entrada>,
-    /// Cuántas notas van. Cada una tiene un número único en todo el libro.
-    notas: usize,
     apartados: usize,
+    /// En qué archivo va cada nota, si van todas juntas al final.
+    lugar_de_la_nota: HashMap<usize, String>,
+    /// En qué archivo quedó la llamada de cada nota.
+    lugar_de_la_llamada: HashMap<usize, String>,
 }
 
 /// Un archivo a medio escribir, con las notas que le tocan.
@@ -110,10 +130,89 @@ impl Textos {
                 .archivos
                 .push(("portadilla.xhtml".to_string(), pagina(&titulo, &cuerpo)));
         }
+        if edicion.ajustes.notas_al_final {
+            textos.repartir_notas(edicion);
+        }
         for (i, capitulo) in edicion.capitulos.iter().enumerate() {
             textos.agregar_capitulo(i + 1, capitulo, &titulo);
         }
+        if edicion.ajustes.notas_al_final {
+            textos.agregar_notas(edicion);
+        }
+        textos.entradas = anidar(std::mem::take(&mut textos.entradas));
         textos
+    }
+
+    /// Decide en qué archivo va cada nota antes de escribirlas, porque el texto las enlaza.
+    fn repartir_notas(&mut self, edicion: &Edicion) {
+        let (mut parte, mut tamano) = (1, 0);
+        for nota in edicion.notas_al_final().iter().flat_map(|c| &c.notas) {
+            if tamano > TAMANO_DE_ARCHIVO {
+                (parte, tamano) = (parte + 1, 0);
+            }
+            let letras = nota.nota.parrafos.iter().flatten();
+            tamano += letras.map(|l| l.texto.len()).sum::<usize>();
+            let archivo = match parte {
+                1 => "notas.xhtml".to_string(),
+                _ => format!("notas-{parte}.xhtml"),
+            };
+            self.lugar_de_la_nota.insert(nota.nota.numero, archivo);
+        }
+    }
+
+    /// Todas las notas juntas, separadas por capítulo.
+    fn agregar_notas(&mut self, edicion: &Edicion) {
+        let capitulos = edicion.notas_al_final();
+        let mut archivo = String::new();
+        let mut cuerpo = String::new();
+        let mut cerrar = |archivo: &str, cuerpo: &mut String| {
+            if !cuerpo.is_empty() {
+                let seccion = format!(
+                    "<section class=\"al-final\" epub:type=\"endnotes\" role=\"doc-endnotes\">\n{cuerpo}</section>"
+                );
+                self.archivos
+                    .push((archivo.to_string(), pagina("Notas", &seccion)));
+                cuerpo.clear();
+            }
+        };
+        for capitulo in &capitulos {
+            let mut con_nombre = false;
+            for nota in &capitulo.notas {
+                let destino = &self.lugar_de_la_nota[&nota.nota.numero];
+                if *destino != archivo {
+                    cerrar(&archivo, &mut cuerpo);
+                    if archivo.is_empty() {
+                        self.entradas.push(Entrada {
+                            nivel: 1,
+                            nombre: "Notas".to_string(),
+                            destino: destino.clone(),
+                            dentro: Vec::new(),
+                        });
+                        cuerpo.push_str("<h1>Notas</h1>\n");
+                    }
+                    archivo.clone_from(destino);
+                }
+                if !con_nombre && !capitulo.capitulo.is_empty() {
+                    let _ = writeln!(cuerpo, "<h2>{}</h2>", escapar(capitulo.capitulo));
+                }
+                con_nombre = true;
+                let n = nota.nota.numero;
+                let mut llamada = escapar(&nota.nota.llamada);
+                if let Some(texto) = self.lugar_de_la_llamada.get(&n)
+                    && nota.enlazada
+                {
+                    llamada = format!(
+                        r##"<a role="doc-backlink" href="{texto}#llamada-{n}">{llamada}</a>"##
+                    );
+                }
+                let _ = writeln!(
+                    cuerpo,
+                    r#"<div class="nota" id="nota-{n}">{}</div>"#,
+                    parrafos_de(nota.nota, &llamada)
+                );
+            }
+        }
+        cerrar(&archivo, &mut cuerpo);
     }
 
     fn agregar_capitulo(&mut self, numero: usize, capitulo: &Capitulo, libro: &str) {
@@ -130,18 +229,23 @@ impl Textos {
         // Un índice no puede ir vacío: si el libro no tiene capítulos, lleva al principio.
         if !capitulo.titulo.is_empty() || self.entradas.is_empty() {
             self.entradas.push(Entrada {
+                nivel: 1,
                 nombre: titulo.clone(),
                 destino: nombre_de_parte(1),
-                apartados: Vec::new(),
+                dentro: Vec::new(),
             });
         }
         if !capitulo.titulo.is_empty() {
             let lineas: Vec<String> = capitulo
                 .titulo
                 .iter()
-                .map(|linea| self.trozos(linea, &mut hoja.notas))
+                .map(|linea| self.trozos(linea, &nombre_de_parte(1), &mut hoja.notas))
                 .collect();
-            let _ = writeln!(hoja.cuerpo, "<h1>{}</h1>", lineas.join("<br/>"));
+            let clase = clase(&Estilo {
+                alineacion: capitulo.alineacion,
+                ..Estilo::default()
+            });
+            let _ = writeln!(hoja.cuerpo, "<h1{clase}>{}</h1>", lineas.join("<br/>"));
         }
         for pieza in &capitulo.piezas {
             if hoja.cuerpo.len() + hoja.notas.len() > TAMANO_DE_ARCHIVO {
@@ -156,41 +260,57 @@ impl Textos {
     fn agregar_pieza(&mut self, pieza: &Pieza, archivo: &str, hoja: &mut Hoja) {
         // Escribir en un texto no puede fallar.
         let _ = match pieza {
-            Pieza::Parrafo { trozos } => {
-                let texto = self.trozos(trozos, &mut hoja.notas);
-                writeln!(hoja.cuerpo, "<p>{texto}</p>")
+            Pieza::Parrafo { trozos, estilo } => {
+                let texto = self.trozos(trozos, archivo, &mut hoja.notas);
+                writeln!(hoja.cuerpo, "<p{}>{texto}</p>", clase(estilo))
             }
-            Pieza::Subtitulo { trozos } => {
+            Pieza::Subtitulo {
+                nivel,
+                trozos,
+                estilo,
+            } => {
                 self.apartados += 1;
                 let id = format!("apartado-{}", self.apartados);
-                if let Some(entrada) = self.entradas.last_mut() {
-                    let nombre = escapar(&sin_notas(trozos));
-                    entrada.apartados.push((nombre, format!("{archivo}#{id}")));
-                }
-                let texto = self.trozos(trozos, &mut hoja.notas);
-                writeln!(hoja.cuerpo, r#"<h2 id="{id}">{texto}</h2>"#)
+                self.entradas.push(Entrada {
+                    nivel: *nivel,
+                    nombre: escapar(&sin_notas(trozos)),
+                    destino: format!("{archivo}#{id}"),
+                    dentro: Vec::new(),
+                });
+                let texto = self.trozos(trozos, archivo, &mut hoja.notas);
+                writeln!(
+                    hoja.cuerpo,
+                    r#"<h{nivel} id="{id}"{}>{texto}</h{nivel}>"#,
+                    clase(estilo)
+                )
             }
             Pieza::Figura {
                 imagen,
                 descripcion,
                 ancho,
                 pie,
+                estilo,
                 ..
             } => {
                 let pie = match pie.is_empty() {
                     true => String::new(),
                     false => format!(
                         "<figcaption>{}</figcaption>",
-                        self.trozos(pie, &mut hoja.notas)
+                        self.trozos(pie, archivo, &mut hoja.notas)
                     ),
                 };
                 writeln!(
                     hoja.cuerpo,
-                    r#"<figure><img src="{}" alt="{}" style="width: {:.0}%"/>{pie}</figure>"#,
+                    r#"<figure{}><img src="{}" alt="{}" style="width: {:.0}%"/>{pie}</figure>"#,
+                    clase(estilo),
                     archivo_de_imagen(*imagen),
                     escapar(descripcion),
                     ancho * 100.0
                 )
+            }
+            // Va con las demás.
+            Pieza::NotaSuelta { nota } if self.lugar_de_la_nota.contains_key(&nota.numero) => {
+                Ok(())
             }
             Pieza::NotaSuelta { nota } => {
                 let mut texto = parrafos_de(nota, &escapar(&nota.llamada));
@@ -200,20 +320,25 @@ impl Textos {
         };
     }
 
-    /// El texto en XHTML. Las notas que aparezcan se escriben en `notas`.
-    fn trozos(&mut self, trozos: &[Trozo], notas: &mut String) -> String {
+    /// El texto en XHTML. Las notas que aparezcan se escriben en `notas`, salvo que vayan al final.
+    fn trozos(&mut self, trozos: &[Trozo], archivo: &str, notas: &mut String) -> String {
         let mut salida = String::new();
         for trozo in trozos {
             match trozo {
-                Trozo::Texto { texto } => salida.push_str(&escapar(texto)),
+                Trozo::Texto(letras) => salida.push_str(&con_enfasis(letras)),
                 Trozo::Nota { nota } => {
-                    self.notas += 1;
-                    let n = self.notas;
+                    let n = nota.numero;
                     let llamada = escapar(&nota.llamada);
+                    let destino = self.lugar_de_la_nota.get(&n);
                     let _ = write!(
                         salida,
-                        r##"<a class="llamada" epub:type="noteref" role="doc-noteref" id="llamada-{n}" href="#nota-{n}">{llamada}</a>"##
+                        r##"<a class="llamada" epub:type="noteref" role="doc-noteref" id="llamada-{n}" href="{}#nota-{n}">{llamada}</a>"##,
+                        destino.map_or("", String::as_str)
                     );
+                    if destino.is_some() {
+                        self.lugar_de_la_llamada.insert(n, archivo.to_string());
+                        continue;
+                    }
                     let vuelta =
                         format!(r##"<a role="doc-backlink" href="#llamada-{n}">{llamada}</a>"##);
                     let _ = writeln!(
@@ -244,9 +369,45 @@ fn parrafos_de(nota: &Nota, llamada: &str) -> String {
             true => format!("{llamada} "),
             false => String::new(),
         };
-        let _ = write!(salida, "<p>{antes}{}</p>", escapar(parrafo));
+        let texto: String = parrafo.iter().map(con_enfasis).collect();
+        let _ = write!(salida, "<p>{antes}{texto}</p>");
     }
     salida
+}
+
+fn con_enfasis(letras: &Letras) -> String {
+    let mut texto = escapar(&letras.texto);
+    if letras.enfasis.cursiva {
+        texto = format!("<em>{texto}</em>");
+    }
+    if letras.enfasis.negrita {
+        texto = format!("<strong>{texto}</strong>");
+    }
+    texto
+}
+
+/// El atributo `class` de un párrafo, vacío si va como los demás.
+fn clase(estilo: &Estilo) -> String {
+    let alineacion = estilo.alineacion.map(|alineacion| match alineacion {
+        Alineacion::Izquierda => "izquierda",
+        Alineacion::Centro => "centro",
+        Alineacion::Derecha => "derecha",
+        Alineacion::Justificado => "justificado",
+    });
+    let sangria = estilo.sangria.map(|sangria| match sangria {
+        Sangria::Primera => "con-sangria",
+        Sangria::Ninguna => "sin-sangria",
+        Sangria::Bloque => "bloque",
+    });
+    let espacio = estilo.espacio.then_some("espacio");
+    let clases: Vec<&str> = [alineacion, sangria, espacio]
+        .into_iter()
+        .flatten()
+        .collect();
+    match clases.is_empty() {
+        true => String::new(),
+        false => format!(r#" class="{}""#, clases.join(" ")),
+    }
 }
 
 fn pagina(titulo: &str, cuerpo: &str) -> String {
@@ -267,53 +428,52 @@ fn pagina(titulo: &str, cuerpo: &str) -> String {
 }
 
 fn indice(edicion: &Edicion, textos: &Textos) -> String {
-    let mut lista = String::new();
-    for entrada in &textos.entradas {
-        let _ = write!(
-            lista,
-            r#"<li><a href="{}">{}</a>"#,
-            entrada.destino, entrada.nombre
-        );
-        if !entrada.apartados.is_empty() {
-            lista.push_str("\n<ol>\n");
-            for (nombre, destino) in &entrada.apartados {
-                let _ = writeln!(lista, r#"<li><a href="{destino}">{nombre}</a></li>"#);
+    fn escribir(lista: &mut String, entradas: &[Entrada]) {
+        lista.push_str("<ol>\n");
+        for entrada in entradas {
+            let _ = write!(
+                lista,
+                r#"<li><a href="{}">{}</a>"#,
+                entrada.destino, entrada.nombre
+            );
+            // Una lista vacía no se permite.
+            if !entrada.dentro.is_empty() {
+                lista.push('\n');
+                escribir(lista, &entrada.dentro);
             }
-            lista.push_str("</ol>\n");
+            lista.push_str("</li>\n");
         }
-        lista.push_str("</li>\n");
+        lista.push_str("</ol>\n");
     }
+    let mut lista = String::new();
+    escribir(&mut lista, &textos.entradas);
     pagina(
         &escapar(&edicion.titulo),
         &format!(
-            "<nav epub:type=\"toc\" role=\"doc-toc\" id=\"indice\">\n<h1>Índice</h1>\n<ol>\n{lista}</ol>\n</nav>"
+            "<nav epub:type=\"toc\" role=\"doc-toc\" id=\"indice\">\n<h1>Índice</h1>\n{lista}</nav>"
         ),
     )
 }
 
 /// El índice de EPUB 2, que todavía usan algunos lectores.
 fn indice_antiguo(edicion: &Edicion, textos: &Textos) -> String {
-    let mut puntos = String::new();
-    let mut n = 0;
-    let mut abrir = |puntos: &mut String, nombre: &str, destino: &str| {
-        n += 1;
-        let _ = write!(
-            puntos,
-            r#"<navPoint id="punto-{n}" playOrder="{n}"><navLabel><text>{nombre}</text></navLabel><content src="{destino}"/>"#
-        );
-    };
-    for entrada in &textos.entradas {
-        abrir(&mut puntos, &entrada.nombre, &entrada.destino);
-        for (nombre, destino) in &entrada.apartados {
-            abrir(&mut puntos, nombre, destino);
+    /// Devuelve cuántos niveles hay.
+    fn escribir(puntos: &mut String, n: &mut usize, entradas: &[Entrada]) -> usize {
+        let mut hondo = 0;
+        for entrada in entradas {
+            *n += 1;
+            let _ = write!(
+                puntos,
+                r#"<navPoint id="punto-{n}" playOrder="{n}"><navLabel><text>{}</text></navLabel><content src="{}"/>"#,
+                entrada.nombre, entrada.destino
+            );
+            hondo = hondo.max(1 + escribir(puntos, n, &entrada.dentro));
             puntos.push_str("</navPoint>\n");
         }
-        puntos.push_str("</navPoint>\n");
+        hondo
     }
-    let hondo = match textos.entradas.iter().all(|e| e.apartados.is_empty()) {
-        true => 1,
-        false => 2,
-    };
+    let mut puntos = String::new();
+    let hondo = escribir(&mut puntos, &mut 0, &textos.entradas);
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1" xml:lang="es">
@@ -436,10 +596,31 @@ mod pruebas {
     use zip::ZipArchive;
 
     use super::*;
+    use crate::formato::{AjustesDeExportar, Enfasis};
 
     fn texto(texto: &str) -> Trozo {
-        Trozo::Texto {
+        Trozo::Texto(letras(texto))
+    }
+
+    fn letras(texto: &str) -> Letras {
+        Letras {
             texto: texto.to_string(),
+            ..Letras::default()
+        }
+    }
+
+    fn parrafo(trozos: Vec<Trozo>) -> Pieza {
+        Pieza::Parrafo {
+            trozos,
+            estilo: Estilo::default(),
+        }
+    }
+
+    fn subtitulo(nivel: u8, nombre: &str) -> Pieza {
+        Pieza::Subtitulo {
+            nivel,
+            trozos: vec![texto(nombre)],
+            estilo: Estilo::default(),
         }
     }
 
@@ -451,6 +632,10 @@ mod pruebas {
             portada: Portada::Letras,
             capitulos,
             imagenes: Vec::new(),
+            ajustes: AjustesDeExportar {
+                notas_al_final: false,
+                ..AjustesDeExportar::default()
+            },
         }
     }
 
@@ -475,19 +660,32 @@ mod pruebas {
         assert_eq!(primero.compression(), zip::CompressionMethod::Stored);
     }
 
-    #[test]
-    fn enlaza_la_nota_con_su_llamada() {
+    /// Un capítulo con una nota que el texto llama y otra que no.
+    fn con_notas() -> Edicion {
         let nota = Nota {
+            numero: 1,
             llamada: "14".to_string(),
-            parrafos: vec!["Hijas de Zeus.".to_string()],
+            parrafos: vec![vec![letras("Hijas de Zeus.")]],
         };
-        let mut zip = abrir(&libro(vec![Capitulo {
+        let suelta = Nota {
+            numero: 2,
+            llamada: "15".to_string(),
+            parrafos: vec![vec![letras("Nadie la llama.")]],
+        };
+        libro(vec![Capitulo {
             nombre: "Uno".to_string(),
             titulo: vec![vec![texto("Uno")]],
-            piezas: vec![Pieza::Parrafo {
-                trozos: vec![texto("Las musas"), Trozo::Nota { nota }, texto(".")],
-            }],
-        }]));
+            piezas: vec![
+                parrafo(vec![texto("Las musas"), Trozo::Nota { nota }, texto(".")]),
+                Pieza::NotaSuelta { nota: suelta },
+            ],
+            ..Capitulo::default()
+        }])
+    }
+
+    #[test]
+    fn enlaza_la_nota_con_su_llamada() {
+        let mut zip = abrir(&con_notas());
         let capitulo = leer(&mut zip, "EPUB/capitulo-001.xhtml");
         assert!(capitulo.contains(r##"id="llamada-1" href="#nota-1">14</a>.</p>"##));
         assert!(capitulo.contains(r##"id="nota-1"><p><a role="doc-backlink" href="#llamada-1">"##));
@@ -496,10 +694,86 @@ mod pruebas {
     }
 
     #[test]
-    fn un_capitulo_enorme_sigue_en_otro_archivo() {
-        let parrafo = Pieza::Parrafo {
-            trozos: vec![texto(&"palabra ".repeat(1000))],
+    fn las_notas_van_juntas_al_final() {
+        let mut edicion = con_notas();
+        edicion.ajustes.notas_al_final = true;
+        let mut zip = abrir(&edicion);
+        let capitulo = leer(&mut zip, "EPUB/capitulo-001.xhtml");
+        assert!(capitulo.contains(r##"id="llamada-1" href="notas.xhtml#nota-1">14</a>"##));
+        assert!(!capitulo.contains("Zeus") && !capitulo.contains("Nadie"));
+        let notas = leer(&mut zip, "EPUB/notas.xhtml");
+        assert!(notas.contains("<h2>Uno</h2>"));
+        assert!(
+            notas.contains(r##"href="capitulo-001.xhtml#llamada-1">14</a> Hijas de Zeus.</p>"##)
+        );
+        assert!(notas.contains(r##"id="nota-2"><p>15 Nadie la llama.</p>"##));
+        let indice = leer(&mut zip, "EPUB/indice.xhtml");
+        assert!(indice.contains(r#"<a href="notas.xhtml">Notas</a>"#));
+    }
+
+    #[test]
+    fn el_indice_mete_cada_titulo_en_el_suyo() {
+        let mut zip = abrir(&libro(vec![Capitulo {
+            nombre: "Uno".to_string(),
+            titulo: vec![vec![texto("Uno")]],
+            piezas: vec![
+                // Un nivel puede saltarse.
+                subtitulo(3, "a"),
+                subtitulo(2, "b"),
+                subtitulo(3, "c"),
+                subtitulo(4, "d"),
+            ],
+            ..Capitulo::default()
+        }]));
+        let indice = leer(&mut zip, "EPUB/indice.xhtml");
+        let forma: String = indice
+            .split_once("<nav")
+            .unwrap()
+            .1
+            .replace("<ol>", "(")
+            .replace("</ol>", ")")
+            .replace("</a>", "·")
+            .split('<')
+            .flat_map(|t| t.split_once('>').map_or(t, |(_, resto)| resto).chars())
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        assert!(forma.contains("(Uno·(a·b·(c·(d·))))"), "{forma}");
+        assert!(leer(&mut zip, "EPUB/indice.ncx").contains(r#"name="dtb:depth" content="4""#));
+        assert!(
+            leer(&mut zip, "EPUB/capitulo-001.xhtml").contains(r#"<h4 id="apartado-4">d</h4>"#)
+        );
+    }
+
+    #[test]
+    fn el_estilo_va_en_clases() {
+        let estilo = Estilo {
+            alineacion: Some(Alineacion::Derecha),
+            sangria: None,
+            espacio: true,
+            ancho: None,
         };
+        let titulo = Trozo::Texto(Letras {
+            texto: "Noches & días".to_string(),
+            enfasis: Enfasis {
+                cursiva: true,
+                negrita: true,
+            },
+        });
+        let mut zip = abrir(&libro(vec![Capitulo {
+            piezas: vec![Pieza::Parrafo {
+                trozos: vec![texto("Leyó "), titulo],
+                estilo,
+            }],
+            ..Capitulo::default()
+        }]));
+        assert!(leer(&mut zip, "EPUB/capitulo-001.xhtml").contains(
+            r#"<p class="derecha espacio">Leyó <strong><em>Noches &amp; días</em></strong></p>"#
+        ));
+    }
+
+    #[test]
+    fn un_capitulo_enorme_sigue_en_otro_archivo() {
+        let parrafo = parrafo(vec![texto(&"palabra ".repeat(1000))]);
         let mut zip = abrir(&libro(vec![Capitulo {
             piezas: vec![parrafo; 40],
             ..Capitulo::default()

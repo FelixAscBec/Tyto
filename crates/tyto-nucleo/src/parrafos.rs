@@ -15,10 +15,29 @@ pub struct IdPalabra(u64);
 /// describirlas como si fueran una palabra. Ninguna página llega a tantas palabras.
 pub const PRIMER_RECORTE: usize = 90_000;
 
+/// Las palabras que agrega quien revisa van a partir de este, en la página donde se escribieron.
+const PRIMERA_AGREGADA: usize = 95_000;
+const PALABRAS_POR_PAGINA: usize = 100_000;
+
 impl IdPalabra {
     fn nuevo(pagina: usize, orden: usize) -> Self {
         // Cabe en los números de JavaScript, que son exactos hasta 2^53.
-        Self(pagina as u64 * 100_000 + orden as u64)
+        Self((pagina * PALABRAS_POR_PAGINA + orden) as u64)
+    }
+
+    /// `None` si en esa página ya no caben más.
+    pub fn agregada(pagina: usize, orden: usize) -> Option<Self> {
+        let orden = PRIMERA_AGREGADA + orden;
+        (orden < PALABRAS_POR_PAGINA).then(|| Self::nuevo(pagina, orden))
+    }
+
+    /// Qué lugar tiene entre las agregadas de su página, si es una de ellas.
+    pub fn orden_de_agregada(self) -> Option<usize> {
+        (self.0 as usize % PALABRAS_POR_PAGINA).checked_sub(PRIMERA_AGREGADA)
+    }
+
+    pub fn pagina(self) -> usize {
+        self.0 as usize / PALABRAS_POR_PAGINA
     }
 
     pub fn numero(self) -> u64 {

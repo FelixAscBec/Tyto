@@ -20,7 +20,8 @@ use tyto_nucleo::disposicion::Tipo;
 use tyto_nucleo::dudas::{
     Diccionario, LETRA_DUDOSA, LETRA_OMITIDA, SEGURA, formas_completas, sin_puntuacion,
 };
-use tyto_nucleo::edicion::{self, Edicion, Pieza, Portada};
+use tyto_nucleo::edicion::{self, Archivo, Edicion, Pieza, Portada};
+use tyto_nucleo::formato::AjustesDeExportar;
 use tyto_nucleo::libro::{LectorDeLibros, Libro};
 use tyto_nucleo::ocr::{Ajustes, Caja, Lector, Renglon, renglones_perdidos};
 use tyto_nucleo::original::{abrir_foto, es_foto, ordenar_por_nombre};
@@ -571,7 +572,10 @@ fn libro(
         &vista,
         &Portada::Letras,
         |hoja| anchos[hoja],
-        |lugar| archivo(lugar.pagina, &lugar.caja),
+        |parrafo| Archivo {
+            ruta: archivo(parrafo.lugar.pagina, &parrafo.lugar.caja),
+            proporcion: None,
+        },
     );
     let notas = vista.iter().filter(|p| p.tipo == Tipo::Nota).count();
     let sueltas = capitulos
@@ -592,6 +596,7 @@ fn libro(
             portada: Portada::Letras,
             capitulos,
             imagenes,
+            ajustes: AjustesDeExportar::default(),
         };
         exportar(&edicion, salida)?;
     }

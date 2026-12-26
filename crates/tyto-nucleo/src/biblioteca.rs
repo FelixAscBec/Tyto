@@ -3,6 +3,7 @@
 //!
 //! Todo se guarda en el momento. No hay un «guardar» que se pueda olvidar.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -16,6 +17,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 use crate::disposicion::{Bloque, Tipo};
+use crate::formato::{AjustesDeExportar, Enfasis, Estilo};
 use crate::libro::PaginaLeida;
 use crate::original::Original;
 use crate::parrafos::IdPalabra;
@@ -23,7 +25,7 @@ use crate::revision::{Correccion, Guardable, Revision};
 
 /// Lo que hizo cada versión con las tablas. Una biblioteca nueva pasa por todas, y a una vieja le
 /// faltan solo las últimas: una versión publicada no se cambia, se agrega otra.
-const VERSIONES: [&str; 2] = [
+const VERSIONES: [&str; 3] = [
     "
     CREATE TABLE libro (
         -- AUTOINCREMENT: un número borrado no se repite, y su carpeta tampoco.
@@ -84,7 +86,29 @@ const VERSIONES: [&str; 2] = [
     ALTER TABLE libro ADD COLUMN identificador TEXT NOT NULL DEFAULT '';
     UPDATE libro SET identificador = lower(hex(randomblob(16)));
     ",
+    "
+    -- Cursivas, alineación, sangría y la imagen que reemplaza a la de la foto, en JSON.
+    ALTER TABLE correccion ADD COLUMN formato TEXT;
+    -- Si la palabra se agregó, detrás de cuál va.
+    ALTER TABLE correccion ADD COLUMN despues_de INTEGER;
+    -- Con qué palabras empiezan los párrafos, en JSON, si alguno se cambió de lugar.
+    ALTER TABLE libro ADD COLUMN orden TEXT;
+    -- Lo que se eligió la última vez que se exportó, en JSON.
+    ALTER TABLE libro ADD COLUMN exportar TEXT;
+    ",
 ];
+
+/// Lo que cabe en la columna `formato`.
+#[derive(Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct Formato {
+    #[serde(flatten)]
+    enfasis: Enfasis,
+    #[serde(flatten)]
+    estilo: Estilo,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    imagen: Option<String>,
+}
 
 pub struct Biblioteca {
     base: Connection,
@@ -322,6 +346,21 @@ impl Biblioteca {
         Ok(())
     }
 
+    /// Borra las imágenes que se pusieron y ya no usa nadie. Al abrir un libro ya no se pueden
+    /// recuperar con «Deshacer».
+    fn limpiar_imagenes(&self, id: IdLibro, revision: &Revision) {
+        let Ok(archivos) = fs::read_dir(self.carpeta_de_imagenes(id)) else {
+            return;
+        };
+        let en_uso: HashSet<&str> = revision.imagenes().collect();
+        for archivo in archivos.flatten() {
+            let nombre = archivo.file_name();
+            if !nombre.to_str().is_some_and(|n| en_uso.contains(n)) {
+                let _ = fs::remove_file(archivo.path());
+            }
+        }
+    }
+
     /// Las páginas tal como se importaron.
     pub fn original(&self, id: IdLibro) -> Result<Original> {
         let carpeta = self.carpeta_de(id);
@@ -349,11 +388,17 @@ impl Biblioteca {
             "UPDATE libro SET abierto = ?2 WHERE id = ?1",
             params![id.0, ahora()],
         )?;
-        let lugar: Option<u64> =
-            self.base
-                .query_row("SELECT lugar FROM libro WHERE id = ?1", [id.0], |f| {
-                    f.get(0)
-                })?;
+        let (lugar, orden): (Option<u64>, Option<String>) = self.base.query_row(
+            "SELECT lugar, orden FROM libro WHERE id = ?1",
+            [id.0],
+            |f| Ok((f.get(0)?, f.get(1)?)),
+        )?;
+        let orden: Vec<IdPalabra> = match orden {
+            Some(orden) => {
+                serde_json::from_str(&orden).context("El orden del libro está dañado")?
+            }
+            None => Vec::new(),
+        };
 
         let mut consulta = self.base.prepare(
             "SELECT numero, pagina, ancho, alto, renglones_perdidos, bloques
@@ -385,10 +430,16 @@ impl Biblioteca {
             .collect::<Result<_, _>>()?;
 
         let mut consulta = self.base.prepare(
-            "SELECT palabra, texto, revisada, empieza_parrafo, tipo FROM correccion WHERE libro = ?1",
+            "SELECT palabra, texto, revisada, empieza_parrafo, tipo, formato, despues_de
+             FROM correccion WHERE libro = ?1",
         )?;
         let correcciones: Vec<(IdPalabra, Correccion)> = consulta
             .query_map([id.0], |fila| {
+                // Perder una cursiva no es motivo para no abrir el libro.
+                let formato: Formato = fila
+                    .get::<_, Option<String>>(5)?
+                    .and_then(|formato| serde_json::from_str(&formato).ok())
+                    .unwrap_or_default();
                 let correccion = Correccion {
                     texto: fila.get(1)?,
                     revisada: fila.get(2)?,
@@ -396,6 +447,10 @@ impl Biblioteca {
                     tipo: fila
                         .get::<_, Option<String>>(4)?
                         .and_then(|nombre| Tipo::de_nombre(&nombre)),
+                    estilo: formato.estilo,
+                    enfasis: formato.enfasis,
+                    imagen: formato.imagen,
+                    despues_de: fila.get::<_, Option<u64>>(6)?.map(IdPalabra::de_numero),
                 };
                 Ok((IdPalabra::de_numero(fila.get(0)?), correccion))
             })?
@@ -408,9 +463,11 @@ impl Biblioteca {
             .query_map([id.0], |fila| fila.get(0))?
             .collect::<Result<_, _>>()?;
 
+        let revision = Revision::restaurar(correcciones, vocabulario, orden);
+        self.limpiar_imagenes(id, &revision);
         Ok(LibroGuardado {
             hojas,
-            revision: Revision::restaurar(correcciones, vocabulario),
+            revision,
             siguiente: paginas.last().map_or(1, |(numero, _)| numero + 1),
             fallidas: paginas
                 .into_iter()
@@ -469,20 +526,33 @@ impl Biblioteca {
         let transaccion = self.base.transaction()?;
         for (palabra, correccion) in &cambios.palabras {
             match correccion {
-                Some(c) => transaccion
-                    .prepare_cached(
-                        "INSERT OR REPLACE INTO correccion
-                         (libro, palabra, texto, revisada, empieza_parrafo, tipo)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    )?
-                    .execute(params![
-                        id.0,
-                        palabra.numero(),
-                        c.texto,
-                        c.revisada,
-                        c.empieza_parrafo,
-                        c.tipo.map(Tipo::nombre),
-                    ])?,
+                Some(c) => {
+                    let formato = Formato {
+                        enfasis: c.enfasis,
+                        estilo: c.estilo,
+                        imagen: c.imagen.clone(),
+                    };
+                    let formato = (formato != Formato::default())
+                        .then(|| serde_json::to_string(&formato))
+                        .transpose()?;
+                    transaccion
+                        .prepare_cached(
+                            "INSERT OR REPLACE INTO correccion
+                             (libro, palabra, texto, revisada, empieza_parrafo, tipo, formato,
+                              despues_de)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                        )?
+                        .execute(params![
+                            id.0,
+                            palabra.numero(),
+                            c.texto,
+                            c.revisada,
+                            c.empieza_parrafo,
+                            c.tipo.map(Tipo::nombre),
+                            formato,
+                            c.despues_de.map(IdPalabra::numero),
+                        ])?
+                }
                 None => transaccion
                     .prepare_cached("DELETE FROM correccion WHERE libro = ?1 AND palabra = ?2")?
                     .execute(params![id.0, palabra.numero()])?,
@@ -495,12 +565,52 @@ impl Biblioteca {
             };
             transaccion.execute(orden, params![id.0, palabra])?;
         }
+        if let Some(orden) = &cambios.orden {
+            let orden = (!orden.is_empty())
+                .then(|| serde_json::to_string(orden))
+                .transpose()?;
+            transaccion.execute(
+                "UPDATE libro SET orden = ?2 WHERE id = ?1",
+                params![id.0, orden],
+            )?;
+        }
         transaccion.execute(
             "UPDATE libro SET dudas = ?2 WHERE id = ?1",
             params![id.0, dudas],
         )?;
         transaccion.commit()?;
         Ok(())
+    }
+
+    /// Lo que se eligió la última vez que se exportó este libro.
+    pub fn ajustes_de_exportar(&self, id: IdLibro) -> Result<AjustesDeExportar> {
+        let guardados: Option<String> = self
+            .base
+            .query_row("SELECT exportar FROM libro WHERE id = ?1", [id.0], |f| {
+                f.get(0)
+            })
+            .optional()?
+            .context("Ese libro ya no está en la biblioteca")?;
+        Ok(guardados
+            .and_then(|ajustes| serde_json::from_str(&ajustes).ok())
+            .unwrap_or_default())
+    }
+
+    pub fn guardar_ajustes_de_exportar(
+        &self,
+        id: IdLibro,
+        ajustes: &AjustesDeExportar,
+    ) -> Result<()> {
+        self.base.execute(
+            "UPDATE libro SET exportar = ?2 WHERE id = ?1",
+            params![id.0, serde_json::to_string(ajustes)?],
+        )?;
+        Ok(())
+    }
+
+    /// Dónde van las imágenes con las que se reemplazan las de la foto.
+    pub fn carpeta_de_imagenes(&self, id: IdLibro) -> PathBuf {
+        self.carpeta_de(id).join("imagenes")
     }
 
     pub fn guardar_dudas(&self, id: IdLibro, dudas: usize) -> Result<()> {
@@ -604,9 +714,10 @@ fn descomprimir(datos: &[u8]) -> Result<Vec<Bloque>> {
 mod pruebas {
     use super::*;
     use crate::dudas::pruebas::diccionario;
+    use crate::formato::{Alineacion, CambioDeEstilo};
     use crate::libro::Libro;
     use crate::ocr::pruebas::renglon;
-    use crate::revision::{Accion, ParrafoRevisado};
+    use crate::revision::{Accion, ParrafoRevisado, Sentido};
 
     /// Una carpeta que se borra al terminar la prueba.
     struct Temporal(PathBuf);
@@ -743,12 +854,78 @@ mod pruebas {
         let mut guardado = b.retomar(id).unwrap();
         let vista = ver(&guardado);
         let cambio = Accion::CambiarTipo {
-            id: vista[0].palabras[1].id,
+            ids: vec![vista[0].palabras[1].id],
             tipo: Tipo::Titulo,
         };
         let cambios = guardado.revision.aplicar(cambio, &vista);
         b.guardar_revision(id, &cambios, 0).unwrap();
         assert_eq!(ver(&b.retomar(id).unwrap())[0].tipo, Tipo::Titulo);
+    }
+
+    #[test]
+    fn recuerda_lo_que_se_hizo_en_el_editor() {
+        let t = Temporal::nueva("editor");
+        let mut b = t.biblioteca();
+        let id = b
+            .crear_de_fotos("Prueba", &[t.foto("1.png"), t.foto("2.png")])
+            .unwrap();
+        b.guardar_pagina(id, 1, 0, &[&pagina("dijo montaña.")])
+            .unwrap();
+        b.guardar_pagina(id, 2, 1, &[&pagina("Pasa.")]).unwrap();
+        let ver = |guardado: &LibroGuardado| {
+            let mut libro = Libro::default();
+            for hoja in &guardado.hojas {
+                libro.agregar(hoja.leida.bloques.clone(), &diccionario());
+            }
+            guardado.revision.ver(libro.parrafos(), &diccionario())
+        };
+        let mut guardado = b.retomar(id).unwrap();
+        // El número del párrafo es el de su primera palabra.
+        let primera = ver(&guardado)[0].id;
+        for accion in [
+            Accion::EscribirParrafos {
+                desde: primera,
+                hasta: primera,
+                textos: vec!["dijo montaña.".into(), "Un párrafo nuevo.".into()],
+            },
+            Accion::DarEstilo {
+                ids: vec![primera],
+                estilo: CambioDeEstilo::Alineacion(Some(Alineacion::Centro)),
+            },
+            Accion::DarEnfasis {
+                ids: vec![primera],
+                cursiva: Some(true),
+                negrita: None,
+            },
+            Accion::MoverParrafos {
+                ids: vec![primera],
+                sentido: Sentido::Abajo,
+            },
+        ] {
+            let vista = ver(&guardado);
+            let cambios = guardado.revision.aplicar(accion, &vista);
+            b.guardar_revision(id, &cambios, 0).unwrap();
+        }
+        let antes = ver(&guardado);
+        let textos: Vec<String> = antes.iter().map(ParrafoRevisado::texto).collect();
+        assert_eq!(textos, ["Un párrafo nuevo.", "dijo montaña.", "Pasa."]);
+        assert_eq!(antes[1].estilo.alineacion, Some(Alineacion::Centro));
+        assert!(antes[1].palabras[0].enfasis.cursiva);
+        drop(b);
+        assert_eq!(ver(&t.biblioteca().retomar(id).unwrap()), antes);
+    }
+
+    #[test]
+    fn recuerda_como_se_exporto() {
+        let t = Temporal::nueva("exportar");
+        let mut b = t.biblioteca();
+        let id = b.crear_de_fotos("Prueba", &[t.foto("1.png")]).unwrap();
+        let mut ajustes = b.ajustes_de_exportar(id).unwrap();
+        assert_eq!(ajustes, AjustesDeExportar::default());
+        ajustes.margenes.interior = 25.0;
+        ajustes.notas_al_final = false;
+        b.guardar_ajustes_de_exportar(id, &ajustes).unwrap();
+        assert_eq!(t.biblioteca().ajustes_de_exportar(id).unwrap(), ajustes);
     }
 
     #[test]

@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::disposicion::{Tipo, es_cifra};
 use crate::dudas::sin_puntuacion;
-use crate::parrafos::{Lugar, cifra};
+use crate::formato::{AjustesDeExportar, Alineacion, Enfasis, Estilo};
+use crate::parrafos::cifra;
 use crate::revision::{PalabraRevisada, ParrafoRevisado};
 
 /// Una portada fotografiada tiene título, autor y poco más.
@@ -27,6 +28,8 @@ pub struct Edicion {
     pub portada: Portada,
     pub capitulos: Vec<Capitulo>,
     pub imagenes: Vec<PathBuf>,
+    #[serde(default)]
+    pub ajustes: AjustesDeExportar,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -45,6 +48,8 @@ pub struct Capitulo {
     pub nombre: String,
     /// Vacío en lo que va antes del primer título. Tiene varias líneas si había títulos seguidos.
     pub titulo: Vec<Vec<Trozo>>,
+    #[serde(default)]
+    pub alineacion: Option<Alineacion>,
     pub piezas: Vec<Pieza>,
 }
 
@@ -52,10 +57,17 @@ pub struct Capitulo {
 #[serde(tag = "clase", rename_all = "snake_case")]
 pub enum Pieza {
     Subtitulo {
+        /// Del 2 al 4. El 1 es el título del capítulo.
+        #[serde(default = "segundo_nivel")]
+        nivel: u8,
         trozos: Vec<Trozo>,
+        #[serde(default)]
+        estilo: Estilo,
     },
     Parrafo {
         trozos: Vec<Trozo>,
+        #[serde(default)]
+        estilo: Estilo,
     },
     Figura {
         /// Lugar en [`Edicion::imagenes`].
@@ -66,24 +78,92 @@ pub enum Pieza {
         /// El alto entre el ancho.
         proporcion: f32,
         pie: Vec<Trozo>,
+        #[serde(default)]
+        estilo: Estilo,
     },
     /// Una nota sin llamada en el texto, donde estaba.
-    NotaSuelta {
-        nota: Nota,
-    },
+    NotaSuelta { nota: Nota },
+}
+
+fn segundo_nivel() -> u8 {
+    2
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "clase", rename_all = "snake_case")]
 pub enum Trozo {
-    Texto { texto: String },
+    Texto(Letras),
     Nota { nota: Nota },
+}
+
+/// Un tramo de texto en el que todas las letras van igual.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Letras {
+    pub texto: String,
+    #[serde(flatten)]
+    pub enfasis: Enfasis,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Nota {
+    /// Distinto para cada nota del libro, para enlazarla con su llamada.
+    #[serde(default)]
+    pub numero: usize,
+    /// Lo que se ve en el texto. Se repite en cada capítulo.
     pub llamada: String,
-    pub parrafos: Vec<String>,
+    pub parrafos: Vec<Vec<Letras>>,
+}
+
+/// Las notas de un capítulo, para ponerlas todas juntas al final.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct NotasDeCapitulo<'a> {
+    /// Vacío si el capítulo no tiene título.
+    pub capitulo: &'a str,
+    pub notas: Vec<NotaAlFinal<'a>>,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct NotaAlFinal<'a> {
+    pub nota: &'a Nota,
+    /// Si algo en el texto la llama, y entonces se puede volver ahí.
+    pub enlazada: bool,
+}
+
+impl Edicion {
+    /// Todas las notas, en el orden del texto. Los capítulos que no tienen no aparecen.
+    pub fn notas_al_final(&self) -> Vec<NotasDeCapitulo<'_>> {
+        self.capitulos
+            .iter()
+            .map(|capitulo| NotasDeCapitulo {
+                capitulo: &capitulo.nombre,
+                notas: capitulo.notas(),
+            })
+            .filter(|c| !c.notas.is_empty())
+            .collect()
+    }
+}
+
+impl Capitulo {
+    fn notas(&self) -> Vec<NotaAlFinal<'_>> {
+        fn llamadas(trozos: &[Trozo]) -> Vec<NotaAlFinal<'_>> {
+            let notas = trozos.iter().filter_map(|trozo| match trozo {
+                Trozo::Nota { nota } => Some(nota),
+                Trozo::Texto(_) => None,
+            });
+            let enlazada = true;
+            notas.map(|nota| NotaAlFinal { nota, enlazada }).collect()
+        }
+        let del_titulo = self.titulo.iter().flat_map(|t| llamadas(t));
+        let de_las_piezas = self.piezas.iter().flat_map(|pieza| match pieza {
+            Pieza::Subtitulo { trozos, .. } | Pieza::Parrafo { trozos, .. } => llamadas(trozos),
+            Pieza::Figura { pie, .. } => llamadas(pie),
+            Pieza::NotaSuelta { nota } => vec![NotaAlFinal {
+                nota,
+                enlazada: false,
+            }],
+        });
+        del_titulo.chain(de_las_piezas).collect()
+    }
 }
 
 /// Lo que dicen los trozos, sin las notas.
@@ -91,10 +171,64 @@ pub fn sin_notas(trozos: &[Trozo]) -> String {
     trozos
         .iter()
         .filter_map(|trozo| match trozo {
-            Trozo::Texto { texto } => Some(texto.as_str()),
+            Trozo::Texto(letras) => Some(letras.texto.as_str()),
             Trozo::Nota { .. } => None,
         })
         .collect()
+}
+
+/// Escribe palabras una tras otra y junta las que van igual.
+#[derive(Default)]
+struct Renglon(Vec<Trozo>);
+
+impl Renglon {
+    /// `separada` es si lleva un espacio antes.
+    fn escribir(&mut self, texto: &str, enfasis: Enfasis, separada: bool) {
+        let normal = Enfasis::default();
+        let mut espacio = if separada { " " } else { "" };
+        if let Some(Trozo::Texto(anterior)) = self.0.last_mut() {
+            // El espacio entre una cursiva y lo demás no va en cursiva.
+            if anterior.enfasis == enfasis || anterior.enfasis == normal {
+                anterior.texto.push_str(espacio);
+                espacio = "";
+            } else if !espacio.is_empty() && enfasis != normal {
+                self.0.push(Trozo::Texto(Letras {
+                    texto: std::mem::take(&mut espacio).to_string(),
+                    enfasis: normal,
+                }));
+            }
+        }
+        match self.0.last_mut() {
+            Some(Trozo::Texto(anterior)) if anterior.enfasis == enfasis => {
+                anterior.texto.push_str(espacio);
+                anterior.texto.push_str(texto);
+            }
+            _ if texto.is_empty() && espacio.is_empty() => {}
+            _ => self.0.push(Trozo::Texto(Letras {
+                texto: format!("{espacio}{texto}"),
+                enfasis,
+            })),
+        }
+    }
+}
+
+/// El texto de una nota, sin las primeras `quitar` letras, que eran su número.
+fn letras_de(parrafo: &ParrafoRevisado, quitar: usize) -> Vec<Letras> {
+    let mut renglon = Renglon::default();
+    for (k, palabra) in parrafo.palabras.iter().enumerate() {
+        renglon.escribir(&palabra.texto, palabra.enfasis, k > 0);
+    }
+    let mut faltan = quitar;
+    let sin_numero = renglon.0.into_iter().filter_map(|trozo| {
+        let Trozo::Texto(mut letras) = trozo else {
+            return None;
+        };
+        let aqui = faltan.min(letras.texto.len());
+        faltan -= aqui;
+        letras.texto.drain(..aqui);
+        (!letras.texto.is_empty()).then_some(letras)
+    });
+    sin_numero.collect()
 }
 
 /// Si la primera página es una cubierta y no la primera página del texto.
@@ -124,14 +258,21 @@ fn sin_la_primera(parrafo: &ParrafoRevisado) -> Option<Cow<'_, ParrafoRevisado>>
     Some(Cow::Owned(resto))
 }
 
+/// Dónde está una imagen del libro.
+pub struct Archivo {
+    pub ruta: PathBuf,
+    /// El alto entre el ancho, si no es el de la foto de la página.
+    pub proporcion: Option<f32>,
+}
+
 /// Arma los capítulos y la lista de sus imágenes.
 ///
-/// `ancho_de_la_hoja` y `recorte` dicen cuánto mide cada hoja y dónde está la foto de una imagen.
+/// `ancho_de_la_hoja` dice cuánto mide cada hoja, y `imagen`, dónde está la de un párrafo.
 pub fn armar(
     vista: &[ParrafoRevisado],
     portada: &Portada,
     ancho_de_la_hoja: impl Fn(usize) -> f32,
-    recorte: impl Fn(&Lugar) -> PathBuf,
+    imagen: impl Fn(&ParrafoRevisado) -> Archivo,
 ) -> (Vec<Capitulo>, Vec<PathBuf>) {
     // Si la foto de la cubierta es la portada, lo que dice no se repite en el texto.
     let sin_cubierta = matches!(portada, Portada::Foto { .. }) && parece_portada(vista);
@@ -146,52 +287,65 @@ pub fn armar(
     let mut capitulos = vec![Capitulo::default()];
     let mut imagenes = Vec::new();
     // Un pie de foto puede ir antes o después de su imagen.
-    let mut pie_suelto: Option<Vec<Trozo>> = None;
+    let mut pie_suelto: Option<(Vec<Trozo>, Estilo)> = None;
     for (i, parrafo) in vista.iter().enumerate() {
         let ultimo = capitulos.len() - 1;
+        let estilo = parrafo.estilo;
         if parrafo.tipo != Tipo::Imagen
-            && let Some(trozos) = pie_suelto.take()
+            && let Some((trozos, estilo)) = pie_suelto.take()
         {
-            capitulos[ultimo].piezas.push(Pieza::Parrafo { trozos });
+            capitulos[ultimo]
+                .piezas
+                .push(Pieza::Parrafo { trozos, estilo });
         }
         match parrafo.tipo {
             Tipo::Titulo => {
                 let titulo = notas.poner(i, parrafo);
                 if capitulos[ultimo].piezas.is_empty() {
                     capitulos[ultimo].titulo.push(titulo);
+                    let primera = capitulos[ultimo].alineacion;
+                    capitulos[ultimo].alineacion = primera.or(estilo.alineacion);
                 } else {
                     capitulos.push(Capitulo {
                         titulo: vec![titulo],
+                        alineacion: estilo.alineacion,
                         ..Capitulo::default()
                     });
                 }
             }
-            Tipo::Subtitulo => {
+            Tipo::Subtitulo | Tipo::Apartado | Tipo::Subapartado => {
                 let trozos = notas.poner(i, parrafo);
-                capitulos[ultimo].piezas.push(Pieza::Subtitulo { trozos });
+                capitulos[ultimo].piezas.push(Pieza::Subtitulo {
+                    nivel: parrafo.tipo.nivel().unwrap_or(2),
+                    trozos,
+                    estilo,
+                });
             }
             Tipo::PieDeFoto => {
                 let trozos = notas.poner(i, parrafo);
                 match capitulos[ultimo].piezas.last_mut() {
                     Some(Pieza::Figura { pie, .. }) if pie.is_empty() => *pie = trozos,
-                    _ => pie_suelto = Some(trozos),
+                    _ => pie_suelto = Some((trozos, estilo)),
                 }
             }
             Tipo::Imagen | Tipo::Tabla | Tipo::Formula => {
                 let caja = parrafo.lugar.caja;
                 let (ancho, alto) = (caja.x1 - caja.x0, caja.y1 - caja.y0);
                 let hoja = ancho_de_la_hoja(parrafo.lugar.pagina);
+                let de_la_foto = (ancho / (hoja * PARTE_CON_TEXTO)).clamp(0.1, 1.0);
+                let Archivo { ruta, proporcion } = imagen(parrafo);
                 capitulos[ultimo].piezas.push(Pieza::Figura {
                     imagen: imagenes.len(),
                     descripcion: match parrafo.texto() {
                         vacia if vacia.is_empty() => sin_describir(parrafo.tipo).to_string(),
                         descripcion => descripcion,
                     },
-                    ancho: (ancho / (hoja * PARTE_CON_TEXTO)).clamp(0.1, 1.0),
-                    proporcion: alto / ancho,
-                    pie: pie_suelto.take().unwrap_or_default(),
+                    ancho: estilo.ancho.map_or(de_la_foto, |a| f32::from(a) / 100.0),
+                    proporcion: proporcion.unwrap_or(alto / ancho),
+                    pie: pie_suelto.take().unwrap_or_default().0,
+                    estilo,
                 });
-                imagenes.push(recorte(&parrafo.lugar));
+                imagenes.push(ruta);
             }
             Tipo::Nota => {
                 if let Some(nota) = notas.suelta(i) {
@@ -201,16 +355,18 @@ pub fn armar(
             // Lo demás es de la página y nunca llega hasta aquí.
             _ => {
                 let trozos = notas.poner(i, parrafo);
-                capitulos[ultimo].piezas.push(Pieza::Parrafo { trozos });
+                let parrafo = Pieza::Parrafo { trozos, estilo };
+                capitulos[ultimo].piezas.push(parrafo);
             }
         }
     }
-    if let (Some(trozos), Some(ultimo)) = (pie_suelto, capitulos.last_mut()) {
-        ultimo.piezas.push(Pieza::Parrafo { trozos });
+    if let (Some((trozos, estilo)), Some(ultimo)) = (pie_suelto, capitulos.last_mut()) {
+        ultimo.piezas.push(Pieza::Parrafo { trozos, estilo });
     }
     capitulos.retain(|c| !c.titulo.is_empty() || !c.piezas.is_empty());
+    let mut numero = 0;
     for capitulo in &mut capitulos {
-        numerar(capitulo);
+        numerar(capitulo, &mut numero);
         let lineas: Vec<String> = capitulo.titulo.iter().map(|t| sin_notas(t)).collect();
         capitulo.nombre = lineas.join(". ").replace(".. ", ". ");
     }
@@ -228,27 +384,45 @@ fn sin_describir(tipo: Tipo) -> &'static str {
 
 /// Dos notas de un capítulo no pueden llamarse igual. Pasa cuando el original empieza otra vez en
 /// cada página: entonces se numeran de corrido. Si no, conservan su número.
-fn numerar(capitulo: &mut Capitulo) {
-    let mut llamadas: Vec<&mut String> = capitulo
-        .titulo
-        .iter_mut()
-        .chain(capitulo.piezas.iter_mut().flat_map(|pieza| match pieza {
-            Pieza::Subtitulo { trozos } | Pieza::Parrafo { trozos } => Some(trozos),
-            Pieza::Figura { pie, .. } => Some(pie),
-            Pieza::NotaSuelta { .. } => None,
-        }))
-        .flatten()
-        .filter_map(|trozo| match trozo {
-            Trozo::Nota { nota } => Some(&mut nota.llamada),
-            Trozo::Texto { .. } => None,
-        })
-        .collect();
-    let numeros: Vec<Option<u32>> = llamadas.iter().map(|l| l.parse().ok()).collect();
+///
+/// `numero` es el de la última nota del libro hasta aquí.
+fn numerar(capitulo: &mut Capitulo, numero: &mut usize) {
+    let mut llamadas: Vec<&mut Nota> = Vec::new();
+    let mut sueltas: Vec<&mut Nota> = Vec::new();
+    let mut anotar = |nota: &mut Nota| {
+        *numero += 1;
+        nota.numero = *numero;
+    };
+    let trozos = capitulo.titulo.iter_mut().map(|t| (t.as_mut_slice(), None));
+    let piezas = capitulo.piezas.iter_mut().map(|pieza| match pieza {
+        Pieza::Subtitulo { trozos, .. } | Pieza::Parrafo { trozos, .. } => {
+            (trozos.as_mut_slice(), None)
+        }
+        Pieza::Figura { pie, .. } => (pie.as_mut_slice(), None),
+        Pieza::NotaSuelta { nota } => (&mut [][..], Some(nota)),
+    });
+    for (trozos, suelta) in trozos.chain(piezas) {
+        for trozo in trozos {
+            if let Trozo::Nota { nota } = trozo {
+                anotar(nota);
+                llamadas.push(nota);
+            }
+        }
+        if let Some(nota) = suelta {
+            anotar(nota);
+            sueltas.push(nota);
+        }
+    }
+    let numeros: Vec<Option<u32>> = llamadas.iter().map(|n| n.llamada.parse().ok()).collect();
     let de_corrido = numeros.is_sorted_by(|a, b| a.is_some() && b.is_some() && a < b)
         && numeros.first() != Some(&None);
     if !de_corrido {
-        for (i, llamada) in llamadas.iter_mut().enumerate() {
-            **llamada = (i + 1).to_string();
+        for (i, nota) in llamadas.iter_mut().enumerate() {
+            nota.llamada = (i + 1).to_string();
+        }
+        // El número que traían ahora puede ser el de otra.
+        for nota in sueltas {
+            nota.llamada.clear();
         }
     }
 }
@@ -295,8 +469,9 @@ impl Notas {
                 (Some((llamada, resto)), _) => notas.push(Pendiente {
                     parrafo: i,
                     nota: Nota {
+                        numero: 0,
                         llamada,
-                        parrafos: vec![resto],
+                        parrafos: vec![letras_de(parrafo, texto.len() - resto.len())],
                     },
                     llamada: None,
                 }),
@@ -306,13 +481,14 @@ impl Notas {
                         .iter()
                         .all(|p| p.tipo == Tipo::Nota) =>
                 {
-                    anterior.nota.parrafos.push(texto);
+                    anterior.nota.parrafos.push(letras_de(parrafo, 0));
                 }
                 (None, _) => notas.push(Pendiente {
                     parrafo: i,
                     nota: Nota {
+                        numero: 0,
                         llamada: String::new(),
-                        parrafos: vec![texto],
+                        parrafos: vec![letras_de(parrafo, 0)],
                     },
                     llamada: None,
                 }),
@@ -334,39 +510,25 @@ impl Notas {
 
     /// El texto del párrafo con cada nota donde se la llama.
     fn poner(&mut self, i: usize, parrafo: &ParrafoRevisado) -> Vec<Trozo> {
-        let mut trozos = Vec::new();
-        let mut texto = String::new();
+        let mut renglon = Renglon::default();
         for (k, palabra) in parrafo.palabras.iter().enumerate() {
+            let enfasis = palabra.enfasis;
             let nota = self.notas.iter().find(|n| n.llamada == Some((i, k)));
             let partes = nota.and_then(|nota| Some((nota, partir(&palabra.texto)?)));
             let Some((nota, partes)) = partes else {
-                if k > 0 {
-                    texto.push(' ');
-                }
-                texto.push_str(&palabra.texto);
+                renglon.escribir(&palabra.texto, enfasis, k > 0);
                 continue;
             };
             // «musas (14)» pierde el espacio: la nota va pegada a la palabra.
             if !partes.antes.is_empty() {
-                if k > 0 {
-                    texto.push(' ');
-                }
-                texto.push_str(partes.antes);
+                renglon.escribir(partes.antes, enfasis, k > 0);
             }
-            if !texto.is_empty() {
-                trozos.push(Trozo::Texto {
-                    texto: std::mem::take(&mut texto),
-                });
-            }
-            trozos.push(Trozo::Nota {
+            renglon.0.push(Trozo::Nota {
                 nota: nota.nota.clone(),
             });
-            texto.push_str(partes.despues);
+            renglon.escribir(partes.despues, enfasis, false);
         }
-        if !texto.is_empty() {
-            trozos.push(Trozo::Texto { texto });
-        }
-        trozos
+        renglon.0
     }
 
     /// La nota que empieza en este párrafo, si nadie la llama.
@@ -498,7 +660,7 @@ fn partir(palabra: &str) -> Option<Partes<'_>> {
 }
 
 /// «(14) Las Musas» es la nota 14 y dice «Las Musas».
-fn separar_llamada(texto: &str) -> Option<(String, String)> {
+fn separar_llamada(texto: &str) -> Option<(String, &str)> {
     let sin_abrir = texto.trim_start_matches(['(', '[']);
     let resto = sin_abrir.trim_start_matches(|c| es_cifra(c) || c == '*');
     let clave = clave(&sin_abrir[..sin_abrir.len() - resto.len()])?;
@@ -508,7 +670,7 @@ fn separar_llamada(texto: &str) -> Option<(String, String)> {
     let separada = sin_cerrar.len() < resto.len() || sigue.len() < sin_cerrar.len();
     let pegada = sigue.starts_with(|c: char| c.is_uppercase() || "¿¡«“\"".contains(c));
     (clave.chars().count() <= 3 && !sigue.is_empty() && (separada || pegada))
-        .then(|| (clave, sigue.to_string()))
+        .then_some((clave, sigue))
 }
 
 /// La llamada con cifras normales, o sus asteriscos. `None` si no es ni una cosa ni la otra.
@@ -558,8 +720,22 @@ mod pruebas {
             &vista,
             &Portada::Letras,
             |_| 1000.0,
-            |lugar| format!("{}.jpg", lugar.pagina).into(),
+            |parrafo| de_la_pagina(parrafo.lugar.pagina),
         )
+    }
+
+    fn de_la_pagina(pagina: usize) -> Archivo {
+        Archivo {
+            ruta: format!("{pagina}.jpg").into(),
+            proporcion: None,
+        }
+    }
+
+    /// El texto de la nota, con «/» entre sus párrafos.
+    fn dice(nota: &Nota) -> String {
+        let parrafos = nota.parrafos.iter();
+        let textos = parrafos.map(|p| p.iter().map(|l| l.texto.as_str()).collect());
+        textos.collect::<Vec<String>>().join(" / ")
     }
 
     /// Una línea por pieza, con las notas entre llaves.
@@ -568,10 +744,11 @@ mod pruebas {
             trozos
                 .iter()
                 .map(|t| match t {
-                    Trozo::Texto { texto } => texto.clone(),
-                    Trozo::Nota { nota } => {
-                        format!("{{{}: {}}}", nota.llamada, nota.parrafos.join(" / "))
-                    }
+                    Trozo::Texto(letras) => match letras.enfasis.cursiva {
+                        true => format!("_{}_", letras.texto),
+                        false => letras.texto.clone(),
+                    },
+                    Trozo::Nota { nota } => format!("{{{}: {}}}", nota.llamada, dice(nota)),
                 })
                 .collect()
         };
@@ -580,11 +757,13 @@ mod pruebas {
             .flat_map(|c| {
                 let titulo = c.titulo.iter().map(|t| format!("# {}", unir(t)));
                 let piezas = c.piezas.iter().map(|p| match p {
-                    Pieza::Subtitulo { trozos } => format!("## {}", unir(trozos)),
-                    Pieza::Parrafo { trozos } => unir(trozos),
+                    Pieza::Subtitulo { nivel, trozos, .. } => {
+                        format!("{} {}", "#".repeat(usize::from(*nivel)), unir(trozos))
+                    }
+                    Pieza::Parrafo { trozos, .. } => unir(trozos),
                     Pieza::Figura { imagen, pie, .. } => format!("[{imagen}] {}", unir(pie)),
                     Pieza::NotaSuelta { nota } => {
-                        format!("nota {}: {}", nota.llamada, nota.parrafos.join(" / "))
+                        format!("nota {}: {}", nota.llamada, dice(nota))
                     }
                 });
                 titulo.chain(piezas).collect::<Vec<_>>()
@@ -673,6 +852,92 @@ mod pruebas {
     }
 
     #[test]
+    fn junta_las_notas_al_final_con_un_numero_unico() {
+        let (capitulos, imagenes) = armar_paginas(&[
+            &[
+                (Tipo::Titulo, "Uno"),
+                (Tipo::Texto, "Dijo.1"),
+                (Tipo::Nota, "1 A."),
+                (Tipo::Nota, "2 Nadie la llama."),
+            ],
+            &[(Tipo::Titulo, "Dos"), (Tipo::Texto, "Pasa.")],
+            &[
+                (Tipo::Titulo, "Tres"),
+                (Tipo::Texto, "Dijo.1"),
+                (Tipo::Nota, "1 C."),
+            ],
+        ]);
+        let edicion = Edicion {
+            titulo: String::new(),
+            autor: String::new(),
+            identificador: String::new(),
+            portada: Portada::Letras,
+            capitulos,
+            imagenes,
+            ajustes: AjustesDeExportar::default(),
+        };
+        let notas: Vec<(&str, usize, String, bool)> = edicion
+            .notas_al_final()
+            .iter()
+            .flat_map(|c| {
+                c.notas
+                    .iter()
+                    .map(|n| (c.capitulo, n.nota.numero, dice(n.nota), n.enlazada))
+            })
+            .collect();
+        assert_eq!(
+            notas,
+            [
+                ("Uno", 1, "A.".to_string(), true),
+                ("Uno", 2, "Nadie la llama.".to_string(), false),
+                ("Tres", 3, "C.".to_string(), true),
+            ]
+        );
+    }
+
+    #[test]
+    fn junta_las_palabras_que_van_igual() {
+        let (cursiva, normal) = (
+            Enfasis {
+                cursiva: true,
+                negrita: false,
+            },
+            Enfasis::default(),
+        );
+        let escribir = |palabras: &[(&str, Enfasis)]| {
+            let mut renglon = Renglon::default();
+            for (k, (texto, enfasis)) in palabras.iter().enumerate() {
+                renglon.escribir(texto, *enfasis, k > 0);
+            }
+            let tramos = renglon.0.into_iter().map(|t| match t {
+                Trozo::Texto(l) if l.enfasis.cursiva => format!("_{}_", l.texto),
+                Trozo::Texto(l) => l.texto,
+                Trozo::Nota { .. } => unreachable!(),
+            });
+            tramos.collect::<Vec<_>>()
+        };
+        assert_eq!(
+            escribir(&[
+                ("Leyó", normal),
+                ("Noches", cursiva),
+                ("blancas", cursiva),
+                ("ayer.", normal)
+            ]),
+            ["Leyó ", "_Noches blancas_", " ayer."]
+        );
+    }
+
+    #[test]
+    fn el_numero_de_la_nota_se_quita_aunque_siga_una_cursiva() {
+        let mut vista = crate::revision::pruebas::revisado(&["(14) Las Musas, de Homero."]);
+        vista[0].palabras[1].enfasis.cursiva = true;
+        vista[0].palabras[2].enfasis.cursiva = true;
+        let letras = letras_de(&vista[0], "(14) ".len());
+        let textos: Vec<&str> = letras.iter().map(|l| l.texto.as_str()).collect();
+        assert_eq!(textos, ["Las Musas,", " de Homero."]);
+    }
+
+    #[test]
     fn los_numeros_del_texto_no_son_llamadas() {
         for no in [
             "hola", "1957", "1957.", "201-214.", "c)", "3,14", "(1957)", "Luis",
@@ -718,7 +983,7 @@ mod pruebas {
         }
         let vista = Revision::default().ver(libro.parrafos(), &diccionario());
         let con = |portada: Portada| {
-            let (capitulos, _) = armar(&vista, &portada, |_| 1000.0, |_| PathBuf::new());
+            let (capitulos, _) = armar(&vista, &portada, |_| 1000.0, |_| de_la_pagina(0));
             ver(&capitulos).join("|")
         };
         let foto = Portada::Foto {

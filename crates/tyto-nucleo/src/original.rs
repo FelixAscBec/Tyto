@@ -87,9 +87,25 @@ pub fn abrir_foto(ruta: &Path) -> Result<RgbImage> {
         let giro = decodificador.orientation()?;
         let mut imagen = DynamicImage::from_decoder(decodificador)?;
         imagen.apply_orientation(giro);
-        Ok(imagen.into_rgb8())
+        Ok(sobre_blanco(imagen))
     };
     abrir().with_context(|| format!("No se pudo abrir la foto {}", nombre()))
+}
+
+/// Lo transparente se ve blanco, como el papel. Si solo se quitara, saldría negro.
+fn sobre_blanco(imagen: DynamicImage) -> RgbImage {
+    if !imagen.color().has_alpha() {
+        return imagen.into_rgb8();
+    }
+    let imagen = imagen.into_rgba8();
+    RgbImage::from_fn(imagen.width(), imagen.height(), |x, y| {
+        let [r, g, b, opaco] = imagen.get_pixel(x, y).0;
+        let mezclar = |color: u8| {
+            let opaco = u32::from(opaco);
+            ((u32::from(color) * opaco + 255 * (255 - opaco)) / 255) as u8
+        };
+        image::Rgb([mezclar(r), mezclar(g), mezclar(b)])
+    })
 }
 
 /// Ordena por nombre como lo haría una persona: «IMG_9» va antes que «IMG_10».
@@ -125,6 +141,15 @@ fn partes(nombre: &str) -> Vec<Parte> {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn lo_transparente_se_ve_blanco() {
+        let mut dibujo = image::RgbaImage::new(2, 1);
+        dibujo.put_pixel(1, 0, image::Rgba([10, 20, 30, 255]));
+        let foto = sobre_blanco(DynamicImage::ImageRgba8(dibujo));
+        assert_eq!(foto.get_pixel(0, 0).0, [255; 3]);
+        assert_eq!(foto.get_pixel(1, 0).0, [10, 20, 30]);
+    }
 
     #[test]
     fn ordena_los_numeros_como_numeros() {

@@ -12,8 +12,13 @@ use crate::ocr::{Caja, Palabra, Renglon, ordenar, preparar_motor};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Tipo {
+    /// Título de capítulo, el de primer nivel.
     Titulo,
     Subtitulo,
+    /// Título de tercer nivel. Tyto no lo reconoce solo: lo elige quien revisa.
+    Apartado,
+    /// Título de cuarto nivel, que también elige quien revisa.
+    Subapartado,
     Texto,
     Nota,
     PieDeFoto,
@@ -31,6 +36,8 @@ impl Tipo {
         match self {
             Self::Titulo => "titulo",
             Self::Subtitulo => "subtitulo",
+            Self::Apartado => "apartado",
+            Self::Subapartado => "subapartado",
             Self::Texto => "texto",
             Self::Nota => "nota",
             Self::PieDeFoto => "pie_de_foto",
@@ -48,12 +55,25 @@ impl Tipo {
         [
             Self::Titulo,
             Self::Subtitulo,
+            Self::Apartado,
+            Self::Subapartado,
             Self::Texto,
             Self::Nota,
             Self::PieDeFoto,
         ]
         .into_iter()
         .find(|tipo| tipo.nombre() == nombre)
+    }
+
+    /// El nivel de un título, del 1 al 4. `None` si no es un título.
+    pub fn nivel(self) -> Option<u8> {
+        match self {
+            Self::Titulo => Some(1),
+            Self::Subtitulo => Some(2),
+            Self::Apartado => Some(3),
+            Self::Subapartado => Some(4),
+            _ => None,
+        }
     }
 
     fn de_la_etiqueta(etiqueta: &str) -> Self {

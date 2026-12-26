@@ -10,6 +10,8 @@ pub mod disposicion;
 pub mod dudas;
 pub mod edicion;
 pub mod epub;
+mod escritura;
+pub mod formato;
 pub mod impresion;
 pub mod libro;
 pub mod ocr;

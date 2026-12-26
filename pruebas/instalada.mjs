@@ -1,0 +1,196 @@
+// Prueba la app ya instalada, como la usaría una persona: suelta dos fotos, espera a que se lean,
+// acepta una palabra y exporta. Sirve en Windows y Linux; en macOS no se puede manejar la ventana.
+//
+//   node pruebas/instalada.mjs <ejecutable> <carpeta donde deja las capturas y los libros>
+import { spawn } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { setTimeout as esperar } from "node:timers/promises";
+
+const [ejecutable, carpeta] = process.argv.slice(2).map((ruta) => resolve(ruta));
+const FOTOS = ["hoja-curva.jpg", "foto-oscura.jpg"].map((foto) => resolve("fase0/muestra", foto));
+const PUERTO = 9333;
+mkdirSync(carpeta, { recursive: true });
+
+async function insistir(que, segundos, hacer) {
+  const limite = Date.now() + segundos * 1000;
+  let fallo;
+  while (Date.now() < limite) {
+    try {
+      const respuesta = await hacer();
+      if (respuesta) return respuesta;
+    } catch (error) {
+      fallo = error;
+    }
+    await esperar(300);
+  }
+  throw new Error(`No pasó en ${segundos} s: ${que}`, { cause: fallo });
+}
+
+const pedir = async (ruta, opciones) => {
+  const respuesta = await fetch(`http://127.0.0.1:${PUERTO}${ruta}`, opciones);
+  const datos = await respuesta.json();
+  if (!respuesta.ok) throw new Error(JSON.stringify(datos));
+  return datos;
+};
+
+/** En Windows la ventana es Edge: se maneja con su protocolo de depuración. */
+async function abrirEnWindows() {
+  const app = spawn(ejecutable, {
+    stdio: "inherit",
+    env: {
+      ...process.env,
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PUERTO} --remote-allow-origins=*`,
+    },
+  });
+  const pagina = await insistir("abrir la ventana", 60, async () =>
+    (await pedir("/json/list")).find((p) => p.type === "page" && p.url.includes("tauri")),
+  );
+  const canal = new WebSocket(pagina.webSocketDebuggerUrl);
+  await new Promise((listo, fallo) => {
+    canal.onopen = listo;
+    canal.onerror = fallo;
+  });
+  let ultimo = 0;
+  const pendientes = new Map();
+  canal.onmessage = ({ data }) => {
+    const mensaje = JSON.parse(data);
+    pendientes.get(mensaje.id)?.(mensaje);
+    pendientes.delete(mensaje.id);
+  };
+  const orden = (method, params) =>
+    new Promise((listo, fallo) => {
+      const id = ++ultimo;
+      pendientes.set(id, ({ result, error }) => (error ? fallo(new Error(error.message)) : listo(result)));
+      canal.send(JSON.stringify({ id, method, params }));
+    });
+  return {
+    async evaluar(codigo) {
+      const { result, exceptionDetails: error } = await orden("Runtime.evaluate", {
+        expression: `(async () => { ${codigo} })()`,
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      if (error) throw new Error(error.exception?.description ?? error.exception?.value ?? error.text);
+      return result.value;
+    },
+    capturar: async () => (await orden("Page.captureScreenshot", { format: "png" })).data,
+    async cerrar() {
+      canal.close();
+      app.kill();
+    },
+  };
+}
+
+/** En Linux la ventana es WebKitGTK, que trae su propio manejador. */
+async function abrirEnLinux() {
+  const manejador = spawn("WebKitWebDriver", [`--port=${PUERTO}`], {
+    stdio: "inherit",
+    env: { ...process.env, TAURI_WEBVIEW_AUTOMATION: "true" },
+  });
+  const enviar = async (ruta, cuerpo) =>
+    (await pedir(ruta, { method: "POST", body: JSON.stringify(cuerpo) })).value;
+  await insistir("arrancar WebKitWebDriver", 20, () => pedir("/status"));
+  const { sessionId } = await enviar("/session", {
+    capabilities: {
+      alwaysMatch: { "webkitgtk:browserOptions": { binary: ejecutable, args: [] } },
+    },
+  });
+  const sesion = `/session/${sessionId}`;
+  await enviar(`${sesion}/timeouts`, { script: 120_000 });
+  return {
+    async evaluar(codigo) {
+      const { bien, mal } = await enviar(`${sesion}/execute/async`, {
+        script: `const listo = arguments[arguments.length - 1];
+          (async () => { ${codigo} })().then((bien) => listo({ bien }), (e) => listo({ mal: String(e) }));`,
+        args: [],
+      });
+      if (mal) throw new Error(mal);
+      return bien;
+    },
+    capturar: async () => (await pedir(`${sesion}/screenshot`)).value,
+    async cerrar() {
+      await pedir(sesion, { method: "DELETE" }).catch(() => {});
+      manejador.kill();
+    },
+  };
+}
+
+const comprobar = (condicion, que) => {
+  if (!condicion) throw new Error(`Falló: ${que}`);
+  console.log(`✓ ${que}`);
+};
+
+const ventana = await (process.platform === "win32" ? abrirEnWindows() : abrirEnLinux());
+const { evaluar } = ventana;
+const capturar = async (nombre) =>
+  writeFileSync(join(carpeta, `${nombre}.png`), Buffer.from(await ventana.capturar(), "base64"));
+const aLaVista = (id) => `(document.getElementById("${id}")?.checkVisibility() ?? false)`;
+const pulsar = (id) => evaluar(`document.getElementById("${id}").click()`);
+const app = (orden, datos = {}) =>
+  evaluar(`return await window.__TAURI_INTERNALS__.invoke("${orden}", ${JSON.stringify(datos)})`);
+
+try {
+  await insistir("mostrar la biblioteca vacía", 60, () => evaluar(`return ${aLaVista("vacia")}`));
+  comprobar(true, "Abre en una biblioteca vacía");
+  await capturar("1-biblioteca");
+
+  const licencias = await app("licencias");
+  comprobar(
+    ["GNU GENERAL PUBLIC LICENSE", "LO QUE INCLUYE TYTO", "ONNX RUNTIME"].every((t) => licencias.includes(t)),
+    "Trae las licencias",
+  );
+
+  await app("plugin:event|emit", {
+    event: "tauri://drag-drop",
+    payload: { paths: FOTOS, position: { x: 100, y: 100 } },
+  });
+  await insistir("mostrar las miniaturas de las fotos", 60, () =>
+    evaluar(`const fotos = [...document.querySelectorAll("#fotos img")];
+      return ${aLaVista("orden")} && fotos.length === 2 && fotos.every((f) => f.naturalWidth > 0)`),
+  );
+  comprobar(true, "Ordena las fotos que se sueltan en la ventana");
+  await capturar("2-orden");
+
+  const inicio = Date.now();
+  await evaluar(`document.getElementById("titulo-nuevo").value = "Muestra"`);
+  await pulsar("crear");
+  await insistir("leer las dos páginas", 600, () =>
+    evaluar(`return ${aLaVista("exportar")} && ${aLaVista("texto")} && !${aLaVista("barra")}`),
+  );
+  console.log(`  ${((Date.now() - inicio) / 1000).toFixed(1)} s, contando cargar los modelos`);
+  // Una página que falla también cuenta como leída.
+  const avance = await evaluar(`return document.getElementById("avance").textContent`);
+  comprobar(avance === "2 páginas", `Lee las páginas: «${avance}»`);
+  const texto = await evaluar(`return document.getElementById("texto").textContent`);
+  comprobar(texto.includes("olía a barniz y a lluvia vieja"), "El texto es el de la foto");
+  await insistir("mostrar las fotos de las páginas", 20, () =>
+    evaluar(`const fotos = [...document.querySelectorAll("#paginas img")];
+      return fotos.length === 2 && fotos.some((f) => f.naturalWidth > 0)`),
+  );
+  comprobar(true, "Muestra las fotos junto al texto");
+
+  const cuenta = () => evaluar(`return parseInt(document.getElementById("cuenta").textContent)`);
+  const dudas = await cuenta();
+  await pulsar("siguiente");
+  await insistir("abrir la mesa de corrección", 10, () => evaluar(`return ${aLaVista("mesa")}`));
+  await capturar("3-revision");
+  await pulsar("guardar");
+  await insistir("quitar la duda revisada", 10, async () => (await cuenta()) < dudas);
+  comprobar(true, `Revisa una duda: había ${dudas} y quedan ${await cuenta()}`);
+
+  for (const [formato, firma] of [["epub", "PK"], ["pdf", "%PDF"]]) {
+    const ruta = await app("exportar", { ruta: join(carpeta, "muestra"), formato, cubierta: false });
+    comprobar(readFileSync(ruta).subarray(0, firma.length).toString() === firma, `Exporta en ${formato}`);
+  }
+  await pulsar("exportar");
+  await insistir("abrir la ventana de exportar", 20, () => evaluar(`return ${aLaVista("exportacion")}`));
+  await capturar("4-exportar");
+} catch (error) {
+  await capturar("fallo").catch(() => {});
+  console.error(error);
+  process.exitCode = 1;
+} finally {
+  await ventana.cerrar();
+}
+process.exit();

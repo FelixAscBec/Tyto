@@ -307,19 +307,22 @@ pub fn contar_sangrias(bloques: &[Bloque]) -> (usize, usize) {
     (largos.len(), con_sangria)
 }
 
+/// Valor de una cifra, normal o elevada.
+pub fn cifra(c: char) -> Option<u32> {
+    let elevada = || "⁰¹²³⁴⁵⁶⁷⁸⁹".chars().position(|e| e == c);
+    c.to_digit(10).or_else(|| elevada().map(|v| v as u32))
+}
+
 /// El OCR mezcla cifras normales y elevadas en una misma llamada: «(1⁴)» es «(14)».
 fn unificar_cifras(texto: &str) -> String {
-    let elevada = |c: char| "⁰¹²³⁴⁵⁶⁷⁸⁹".chars().position(|e| e == c);
+    let elevada = |c: char| !c.is_ascii_digit() && cifra(c).is_some();
     let hay_normales = texto.contains(|c: char| c.is_ascii_digit());
-    if !hay_normales || !texto.contains(|c| elevada(c).is_some()) {
+    if !hay_normales || !texto.contains(elevada) {
         return texto.to_string();
     }
     texto
         .chars()
-        .map(|c| match elevada(c) {
-            Some(valor) => char::from(b'0' + valor as u8),
-            None => c,
-        })
+        .map(|c| cifra(c).and_then(|v| char::from_digit(v, 10)).unwrap_or(c))
         .collect()
 }
 

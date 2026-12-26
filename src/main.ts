@@ -1,9 +1,12 @@
-import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { open } from "@tauri-apps/plugin-dialog";
-import type { Aviso, Parrafo } from "./avisos";
-
-const buscar = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { ask, open } from "@tauri-apps/plugin-dialog";
+import * as busqueda from "./busqueda";
+import { buscar } from "./dom";
+import * as paginas from "./paginas";
+import * as revision from "./revision";
+import type { Aviso } from "./tipos";
 
 const inicio = buscar("inicio");
 const lectura = buscar("lectura");
@@ -12,8 +15,6 @@ const nombre = buscar("nombre");
 const avance = buscar("avance");
 const barra = buscar<HTMLProgressElement>("barra");
 const detener = buscar<HTMLButtonElement>("detener");
-const texto = buscar("texto");
-const paginas = buscar("paginas");
 
 /** Cambia con cada PDF, para ignorar los avisos atrasados del anterior. */
 let lecturaActual = 0;
@@ -23,10 +24,22 @@ async function elegir() {
   if (ruta) await leer(ruta);
 }
 
+/** Tyto todavía no guarda: hay que avisar antes de perder el trabajo. */
+async function sePuedePerder(): Promise<boolean> {
+  if (!revision.sinGuardar()) return true;
+  return ask("Tyto todavía no guarda los libros. Si sigues, se pierden tus correcciones.", {
+    title: "¿Perder las correcciones?",
+    kind: "warning",
+    okLabel: "Perderlas",
+    cancelLabel: "Volver al libro",
+  });
+}
+
 async function leer(ruta: string) {
+  if (!(await sePuedePerder())) return;
   const esta = ++lecturaActual;
-  texto.replaceChildren();
-  paginas.replaceChildren();
+  revision.empezar();
+  busqueda.cerrar();
   error.hidden = true;
   inicio.hidden = true;
   lectura.hidden = false;
@@ -50,17 +63,18 @@ function atender(aviso: Aviso) {
       barra.max = aviso.paginas;
       avance.textContent = `Leyendo la página 1 de ${aviso.paginas}`;
       break;
-    case "pagina":
-      while (texto.children.length > aviso.desde) texto.lastElementChild?.remove();
-      texto.append(...aviso.parrafos.map(crearParrafo));
-      for (const imagen of aviso.imagenes) {
-        agregarPagina(`Página ${aviso.numero}`, imagen, aviso.renglones_perdidos);
-      }
-      avanzar(aviso.numero);
+    case "hoja":
+      paginas.agregar(aviso);
+      break;
+    case "texto":
+      revision.actualizar(aviso);
+      break;
+    case "pagina_leida":
+      avanzar(aviso.pagina);
       break;
     case "pagina_fallida":
-      agregarPagina(`Página ${aviso.numero}: ${aviso.mensaje}`);
-      avanzar(aviso.numero);
+      paginas.agregarFallo(aviso.pagina, aviso.mensaje);
+      avanzar(aviso.pagina);
       break;
     case "terminado":
       terminar(aviso.detenido);
@@ -88,47 +102,16 @@ function terminar(detenido: boolean) {
   detener.hidden = true;
 }
 
-function crearParrafo({ tipo, texto, recorte }: Parrafo): HTMLElement {
-  if (recorte) {
-    const imagen = document.createElement("img");
-    imagen.src = convertFileSrc(recorte);
-    imagen.alt = { imagen: "Imagen", tabla: "Tabla", formula: "Fórmula" }[tipo as string] ?? "";
-    return imagen;
-  }
-  const etiquetas: Partial<Record<Parrafo["tipo"], string>> = { titulo: "h2", subtitulo: "h3" };
-  const parrafo = document.createElement(etiquetas[tipo] ?? "p");
-  if (tipo === "nota") parrafo.className = "nota";
-  parrafo.textContent = texto;
-  return parrafo;
-}
-
-function agregarPagina(titulo: string, imagen?: string, renglonesPerdidos = 0) {
-  const figura = document.createElement("figure");
-  const pie = document.createElement("figcaption");
-  pie.textContent = titulo;
-  if (imagen) {
-    const foto = document.createElement("img");
-    foto.src = convertFileSrc(imagen);
-    foto.alt = titulo;
-    foto.loading = "lazy";
-    figura.append(foto);
-  } else {
-    pie.className = "fallo";
-  }
-  if (renglonesPerdidos > 0) {
-    pie.className = "fallo";
-    pie.textContent += ". Puede faltar algún renglón: compárala con el texto.";
-  }
-  figura.append(pie);
-  paginas.append(figura);
-}
-
 buscar("elegir").addEventListener("click", elegir);
 buscar("otro").addEventListener("click", elegir);
 detener.addEventListener("click", () => {
   detener.disabled = true;
   avance.textContent = "Terminando la página…";
   void invoke("detener");
+});
+
+void getCurrentWindow().onCloseRequested(async (evento) => {
+  if (!(await sePuedePerder())) evento.preventDefault();
 });
 
 void getCurrentWebview().onDragDropEvent(({ payload }) => {

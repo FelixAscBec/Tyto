@@ -8,6 +8,12 @@
   --marca: light-dark(#6631d7, #a98bf5);
   --sobre-marca: light-dark(#ffffff, #1b1427);
   --alerta: light-dark(#a3221a, #ff9d94);
+  --desconocida: light-dark(#ffd9d6, #5c2723);
+  --desconocida-linea: light-dark(#b3261e, #ff9d94);
+  --dudosa: light-dark(#ffeb9c, #544510);
+  --dudosa-linea: light-dark(#8a6400, #ffd54a);
+  /* Las fotos son claras aunque la ventana esté oscura. */
+  --marca-en-foto: #6631d7;
   font-family: system-ui, sans-serif;
   color: var(--tinta);
   background: var(--fondo);
@@ -36,8 +42,12 @@ button {
   white-space: nowrap;
 }
 
-button:hover {
+button:hover:enabled {
   border-color: var(--marca);
+}
+
+button:disabled {
+  opacity: 0.45;
 }
 
 :focus-visible {
@@ -101,7 +111,7 @@ button.principal {
   display: flex;
   align-items: center;
   gap: 16px;
-  padding: 12px 20px;
+  padding: 10px 20px;
   border-bottom: 1px solid var(--linea);
 }
 
@@ -113,7 +123,8 @@ button.principal {
   white-space: nowrap;
 }
 
-#avance {
+#avance,
+#cuenta {
   color: var(--tinta-suave);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -124,29 +135,53 @@ button.principal {
   accent-color: var(--marca);
 }
 
-#lectura > section {
-  overflow-y: auto;
-  padding: 20px 36px 48px;
+.fila {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
-#lectura > section:last-of-type {
-  background: var(--panel);
-  border-left: 1px solid var(--linea);
+/* Texto */
+
+#lado-texto {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
-#lectura > section > h2 {
-  font-size: 13px;
-  color: var(--tinta-suave);
-  margin-bottom: 16px;
+.herramientas {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--linea);
+  font-size: 14px;
+}
+
+.herramientas button,
+#mesa button,
+#busqueda button {
+  padding: 6px 10px;
+}
+
+.separador {
+  flex: 1;
 }
 
 #texto {
-  max-width: 68ch;
-  margin-inline: auto;
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px max(28px, (100% - 66ch) / 2) 48px;
   font-family: "Iowan Old Style", "Palatino Linotype", Palatino, "Noto Serif", Georgia, serif;
   font-size: 18px;
   line-height: 1.6;
-  user-select: text;
+}
+
+/* En un libro largo, solo se dibujan los párrafos que se ven. */
+#texto > * {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 90px;
 }
 
 #texto h2,
@@ -177,6 +212,101 @@ button.principal {
   margin: 20px auto;
 }
 
+#texto [data-id] {
+  cursor: pointer;
+  border-radius: 3px;
+}
+
+/* El color no es la única señal: lo desconocido va ondulado y la letra dudosa, subrayada. */
+#texto .desconocida {
+  background: var(--desconocida);
+  color: var(--tinta);
+  text-decoration: underline wavy var(--desconocida-linea) 1px;
+  text-underline-offset: 4px;
+}
+
+#texto .letras,
+#texto .signo {
+  background: var(--dudosa);
+  color: var(--tinta);
+}
+
+#texto .letras u {
+  text-decoration: underline var(--dudosa-linea) 3px;
+  text-underline-offset: 4px;
+}
+
+#texto .elegida {
+  outline: 3px solid var(--marca);
+  outline-offset: 1px;
+}
+
+/* Mesa de corrección */
+
+#mesa {
+  display: grid;
+  gap: 10px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--linea);
+  background: var(--panel);
+  font-size: 14px;
+}
+
+#mesa > .fila:first-child {
+  flex-wrap: nowrap;
+}
+
+#recortes {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  flex-shrink: 0;
+  max-width: 60%;
+}
+
+.recorte {
+  flex-shrink: 0;
+  border: 1px solid var(--linea);
+  border-radius: 4px;
+  background-repeat: no-repeat;
+}
+
+#motivo {
+  flex: 1;
+  line-height: 1.4;
+}
+
+input:not([type="checkbox"]) {
+  font: inherit;
+  color: inherit;
+  background: var(--fondo);
+  border: 1px solid var(--linea);
+  border-radius: 8px;
+  padding: 7px 10px;
+}
+
+#palabra {
+  font-size: 18px;
+  width: 15ch;
+  flex-grow: 1;
+  max-width: 26ch;
+}
+
+.sugerencia {
+  border-color: var(--marca);
+  font-size: 16px;
+}
+
+/* Páginas */
+
+#lado-paginas,
+#busqueda {
+  overflow-y: auto;
+  padding: 20px 28px 48px;
+  background: var(--panel);
+  border-left: 1px solid var(--linea);
+}
+
 #paginas {
   display: grid;
   gap: 24px;
@@ -187,9 +317,26 @@ button.principal {
   gap: 8px;
 }
 
-#paginas img {
+.marco {
+  position: relative;
+  cursor: pointer;
+}
+
+.marco img {
+  display: block;
   width: 100%;
+  height: auto;
   border: 1px solid var(--linea);
+}
+
+.marca {
+  position: absolute;
+  border: 3px solid var(--marca-en-foto);
+  border-radius: 4px;
+  margin: -5px -8px;
+  padding: 2px 5px;
+  box-sizing: content-box;
+  pointer-events: none;
 }
 
 #paginas figcaption {
@@ -199,4 +346,60 @@ button.principal {
 
 #paginas .fallo {
   color: var(--alerta);
+}
+
+/* Búsqueda */
+
+#consulta {
+  display: grid;
+  gap: 12px;
+  font-size: 14px;
+}
+
+#consulta label:not(.opcion) {
+  display: grid;
+  gap: 4px;
+}
+
+#consulta .opcion {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 12px;
+}
+
+#encontradas {
+  color: var(--tinta-suave);
+}
+
+#resultados {
+  list-style: none;
+  padding: 0;
+  margin-top: 12px;
+}
+
+#resultados li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  border-top: 1px solid var(--linea);
+}
+
+#resultados button {
+  flex: 1;
+  border: 0;
+  text-align: left;
+  white-space: normal;
+  line-height: 1.5;
+  padding: 10px 0;
+}
+
+#resultados del {
+  color: var(--alerta);
+  margin-right: 4px;
+}
+
+#resultados ins {
+  text-decoration: none;
+  font-weight: 700;
 }

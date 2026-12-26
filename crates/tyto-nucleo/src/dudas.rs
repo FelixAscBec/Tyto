@@ -39,7 +39,7 @@ impl Diccionario {
         limpia
             .split(|c: char| !c.is_alphanumeric())
             .filter(|parte| !parte.is_empty())
-            .all(|parte| self.0.check(parte))
+            .all(|parte| es_romano(parte) || self.0.check(parte))
     }
 
     /// Palabras del diccionario que se le parecen. Puede tardar decenas de milisegundos.
@@ -48,6 +48,37 @@ impl Diccionario {
         self.0.suggest(palabra, &mut parecidas);
         parecidas
     }
+}
+
+/// «III» y «XIV» no están en el diccionario, pero son números. «MIL» parece uno y no lo es.
+fn es_romano(palabra: &str) -> bool {
+    const CIFRAS: [(&str, usize); 13] = [
+        ("M", 1000),
+        ("CM", 900),
+        ("D", 500),
+        ("CD", 400),
+        ("C", 100),
+        ("XC", 90),
+        ("L", 50),
+        ("XL", 40),
+        ("X", 10),
+        ("IX", 9),
+        ("V", 5),
+        ("IV", 4),
+        ("I", 1),
+    ];
+    // En un número bien escrito las cifras van de mayor a menor, y cada una las veces justas.
+    let mut resto = palabra;
+    for (cifra, valor) in CIFRAS {
+        let veces = match valor.to_string().starts_with('1') {
+            true => 3,
+            false => 1,
+        };
+        for _ in 0..veces {
+            resto = resto.strip_prefix(cifra).unwrap_or(resto);
+        }
+    }
+    !palabra.is_empty() && resto.is_empty()
 }
 
 /// Quita comillas, rayas y puntos de las orillas.
@@ -122,5 +153,16 @@ pub(crate) mod pruebas {
         assert!(d.reconoce("1984."));
         assert!(d.reconoce("—"));
         assert!(!d.reconoce("montana"));
+    }
+
+    #[test]
+    fn los_numeros_romanos_son_numeros() {
+        let d = diccionario();
+        for si in ["III", "XIV.", "MCMLVII", "(II)"] {
+            assert!(d.reconoce(si), "{si}");
+        }
+        for no in ["IIII", "VV", "iii", "MIL"] {
+            assert!(!d.reconoce(no), "{no}");
+        }
     }
 }

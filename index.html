@@ -24,13 +24,62 @@
         <progress id="barra" aria-label="Páginas leídas"></progress>
         <button id="detener" type="button">Detener</button>
       </header>
-      <section aria-labelledby="titulo-texto">
-        <h2 id="titulo-texto">Texto</h2>
+
+      <section id="lado-texto" aria-label="Texto">
+        <div class="herramientas" role="toolbar" aria-label="Revisión">
+          <span id="cuenta" role="status"></span>
+          <button id="anterior" type="button">Duda anterior</button>
+          <button id="siguiente" type="button">Siguiente duda</button>
+          <span class="separador"></span>
+          <button id="deshacer" type="button" disabled>Deshacer</button>
+          <button id="rehacer" type="button" disabled>Rehacer</button>
+          <button id="abrir-busqueda" type="button" aria-expanded="false">Buscar</button>
+        </div>
         <article id="texto" lang="es"></article>
+        <form id="mesa" aria-label="Corregir la palabra elegida" hidden>
+          <div class="fila">
+            <div id="recortes"></div>
+            <p id="motivo"></p>
+            <button id="cerrar-mesa" type="button">Cerrar</button>
+          </div>
+          <div class="fila">
+            <input id="palabra" aria-label="Texto correcto" lang="es" autocomplete="off" />
+            <div id="sugerencias" class="fila"></div>
+          </div>
+          <div class="fila">
+            <button id="guardar" class="principal" type="submit">Guardar y seguir</button>
+            <button id="en-todas" type="button"></button>
+            <button id="signos" type="button"></button>
+            <button id="vocabulario" type="button">Agregar al diccionario</button>
+            <button id="parrafo" type="button"></button>
+            <button id="quitar" type="button">Quitar</button>
+          </div>
+        </form>
       </section>
-      <section aria-labelledby="titulo-paginas">
-        <h2 id="titulo-paginas">Páginas del PDF</h2>
+
+      <section id="lado-paginas" aria-label="Páginas del PDF">
         <div id="paginas"></div>
+      </section>
+
+      <section id="busqueda" aria-label="Buscar y reemplazar" hidden>
+        <form id="consulta">
+          <label>Buscar <input id="buscar" autocomplete="off" spellcheck="false" /></label>
+          <label>Cambiar por <input id="reemplazar" autocomplete="off" spellcheck="false" /></label>
+          <div class="fila">
+            <label class="opcion">
+              <input id="palabra-completa" type="checkbox" /> Solo palabras completas
+            </label>
+            <label class="opcion">
+              <input id="mayusculas" type="checkbox" /> Distinguir mayúsculas
+            </label>
+          </div>
+          <div class="fila">
+            <button id="aplicar" class="principal" type="submit" disabled>Cambiar</button>
+            <button id="cerrar-busqueda" type="button">Cerrar</button>
+          </div>
+          <p id="encontradas" role="status"></p>
+        </form>
+        <ul id="resultados"></ul>
       </section>
     </div>
   </body>

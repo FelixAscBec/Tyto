@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 use crate::busqueda::{Consulta, con_las_mayusculas_de, reemplazar};
 use crate::disposicion::Tipo;
 use crate::dudas::{Diccionario, LETRA_DUDOSA, LETRA_OMITIDA, SEGURA, sin_puntuacion};
-use crate::parrafos::{IdPalabra, Lugar, PalabraDelLibro, Parrafo};
+use crate::ocr::Letra;
+use crate::parrafos::{IdPalabra, Lugar, PalabraDelLibro, Parrafo, cifra};
 use crate::signos::{Propuesta, Signo, proponer};
 use crate::sugerencias::sugerir;
 
@@ -459,11 +460,18 @@ fn iguales_a(id: IdPalabra, texto: &str, vista: &[ParrafoRevisado]) -> Vec<(IdPa
 
 fn letras_dudosas(palabra: &PalabraDelLibro) -> Option<Duda> {
     let omitida = |o: Option<(char, f32)>| o.is_some_and(|(_, p)| p > LETRA_OMITIDA);
+    // Si dudó de una raya fue por confundirla con un guion, y si leyó raya es que lo era. Y «6» o
+    // «⁶» dan igual, porque las llamadas de nota se escriben con cifras normales.
+    let da_igual = |l: &Letra| {
+        let otra = l.alternativa.and_then(|(otra, _)| cifra(otra));
+        l.c == '—' || otra.is_some() && cifra(l.c) == otra
+    };
+    let dudosa = |l: &Letra| l.confianza < LETRA_DUDOSA && !da_igual(l);
     let letras: Vec<usize> = palabra
         .letras
         .iter()
         .enumerate()
-        .filter(|(_, l)| l.confianza < LETRA_DUDOSA || omitida(l.omitida_antes))
+        .filter(|(_, l)| dudosa(l) || omitida(l.omitida_antes))
         .map(|(i, _)| i)
         .collect();
     (!letras.is_empty()).then_some(Duda::Letras { letras })
@@ -646,6 +654,28 @@ pub(crate) mod pruebas {
     fn un_nombre_que_se_repite_no_se_marca() {
         let m = Mesa::nueva(&["Ibáñez dijo.", "Pasa, Ibáñez.", "Dijo Ibáñez."]);
         assert!(m.desconocidas().is_empty());
+    }
+
+    #[test]
+    fn no_marca_una_duda_que_da_igual() {
+        let marcadas = |texto: &str, i: usize, otra: char| {
+            let mut renglon = renglon(texto, 0.0, 0.0);
+            renglon.palabras[0].letras[i].confianza = 0.6;
+            renglon.palabras[0].letras[i].alternativa = Some((otra, 0.4));
+            let bloque = Bloque {
+                tipo: Tipo::Texto,
+                caja: renglon.caja(),
+                renglones: vec![renglon],
+            };
+            let mut libro = Libro::default();
+            libro.agregar(vec![bloque], &diccionario());
+            let vista = Revision::default().ver(libro.parrafos(), &diccionario());
+            vista[0].palabras[0].duda.is_some()
+        };
+        assert!(!marcadas("—Pasa.", 0, '-'));
+        assert!(!marcadas("(16)", 2, '⁶'));
+        assert!(marcadas("(16)", 2, '⁸'));
+        assert!(marcadas("Pasa.", 1, 'e'));
     }
 
     #[test]

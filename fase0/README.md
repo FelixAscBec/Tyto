@@ -112,7 +112,8 @@ cargo run --release -p tyto-fase0 -- medir carpeta
 cargo run --release -p tyto-fase0 -- umbral fase0/resultados/medicion.json
 cargo run --release -p tyto-fase0 -- parrafos carpeta
 cargo run --release -p tyto-fase0 -- revision carpeta
-cargo run --release -p tyto-fase0 -- libro libro.pdf --desde 9 --paginas 20
+cargo run --release -p tyto-fase0 -- libro libro.pdf --desde 9 --paginas 20 --exportar
+cargo run --release -p tyto-fase0 -- exportar fase0/muestra/edicion.json
 ```
 
 Para comparar con el modelo grande: `recursos/descargar.sh --medium`, 139 MB más.

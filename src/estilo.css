@@ -249,9 +249,18 @@ legend {
   line-height: 1.4;
 }
 
-#avisos:empty,
-#exportado:empty {
+#avisos:empty {
   display: none;
+}
+
+/* Tiene su lugar desde el principio, para que los botones de abajo no se muevan. */
+#exportado {
+  min-height: 36px;
+}
+
+#resultado {
+  flex: 1;
+  line-height: 1.4;
 }
 
 /* Ordenar fotos */

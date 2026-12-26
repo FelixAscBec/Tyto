@@ -5,7 +5,8 @@ Convierte fotos de un libro en texto limpio, sin salir de tu computadora.
 Tyto abre un PDF o las fotos de las páginas, endereza cada hoja, lee el texto y lo ordena en párrafos.
 Todo ocurre en tu equipo: no sube nada a internet. Funciona en Windows, macOS y Linux.
 
-> En desarrollo. Ya lee, permite corregir y guarda cada libro, pero **todavía no exporta**.
+> En desarrollo. Ya lee, permite corregir y exporta, pero **todavía no tiene instaladores**: hay que
+> construirla.
 
 ## Qué hace ya
 
@@ -21,14 +22,25 @@ Todo ocurre en tu equipo: no sube nada a internet. Funciona en Windows, macOS y 
 - Empieza desde un PDF o desde fotos JPG, PNG, WebP o HEIC, que se ordenan antes de leer.
 - Guarda solo cada página y cada corrección. Al abrir un libro, sigue donde te quedaste.
 - Pausa y reanuda la lectura, y permite agregar páginas después.
+- Exporta en EPUB y en PDF con capítulos, índice, portada, imágenes y notas enlazadas.
+- Antes de exportar, avisa de las dudas sin revisar y de las páginas que faltan.
 
 En cinco fotos reales de celular se equivocó en 0.20 % de las letras. Las mediciones están en
 [fase0/README.md](fase0/README.md).
 
 ## Qué falta
 
-1. Exportar en PDF y EPUB.
-2. Instaladores.
+1. Instaladores para Windows, macOS y Linux.
+2. Leer tablas y fórmulas. Por ahora entran al libro como imagen.
+
+## Cómo sale el libro
+
+- Cada título empieza un capítulo. Si Tyto no lo reconoció, toca una de sus palabras y elige «Título
+  de capítulo». Igual se marca un subtítulo, una nota o un pie de foto.
+- Cada nota va donde el texto la llama. Si no encuentra la llamada, la deja junto a los párrafos de su
+  página y lo avisa.
+- Las imágenes salen como están en la foto. Al tocar una se puede quitar o describir.
+- La portada es la foto de la cubierta o una con el título y el autor.
 
 ## Dónde se guardan los libros
 
@@ -69,7 +81,7 @@ npm run tauri dev
 
 | Carpeta | Qué tiene |
 | --- | --- |
-| `crates/tyto-nucleo` | Abre las páginas, lee el texto, arma los párrafos y guarda la biblioteca en SQLite |
+| `crates/tyto-nucleo` | Abre las páginas, lee el texto, arma los párrafos, guarda la biblioteca y exporta |
 | `src-tauri` | La app: lee en segundo plano y le cuenta el avance a la ventana |
 | `src` | La ventana, en TypeScript |
 | `fase0` | Herramienta para medir qué tan bien se lee |
@@ -78,4 +90,5 @@ npm run tauri dev
 ## Licencia
 
 GPL-3.0. Los modelos PP-OCRv6, UVDoc y PP-DocLayoutV4 usan Apache 2.0. El diccionario español de
-Hunspell usa GPL-3.0, LGPL-3.0 o MPL-1.1.
+Hunspell usa GPL-3.0, LGPL-3.0 o MPL-1.1. El PDF lo compone [Typst](https://typst.app), con Apache 2.0, y
+usa la letra Libertinus, con licencia OFL.

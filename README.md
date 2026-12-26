@@ -5,7 +5,8 @@ Convierte fotos de un libro en texto limpio, sin salir de tu computadora.
 Tyto abre un PDF con fotos de las páginas, endereza cada hoja, lee el texto y lo ordena en párrafos.
 Todo ocurre en tu equipo: no sube nada a internet. Funciona en Windows, macOS y Linux.
 
-> En desarrollo. Hoy abre un PDF y muestra el texto junto a las páginas. Todavía no guarda ni exporta.
+> En desarrollo. Ya lee y permite corregir, pero **todavía no guarda ni exporta**: al cerrar se pierde
+> el trabajo. Tyto pregunta antes.
 
 ## Qué hace ya
 
@@ -13,16 +14,31 @@ Todo ocurre en tu equipo: no sube nada a internet. Funciona en Windows, macOS y 
 - Une los renglones en párrafos y junta las palabras cortadas con guion, también de una página a otra.
 - Aparta encabezados y números de página, y distingue títulos, diálogos, notas al pie e imágenes.
 - Avisa si falla una página o si parece faltar un renglón.
+- Marca en rojo lo que no está en el diccionario y en amarillo las letras poco seguras.
+- Conecta el texto con la foto: al tocar una palabra se marca en los dos lados y se ve su recorte.
+- Sugiere correcciones, propone los signos `¡` y `—` que el OCR confunde, y permite deshacer.
+- Une y separa párrafos.
+- Busca y reemplaza en todo el libro, mostrando cada cambio antes de hacerlo.
 
 En cinco fotos reales de celular se equivocó en 0.20 % de las letras. Las mediciones están en
 [fase0/README.md](fase0/README.md).
 
 ## Qué falta
 
-1. Revisar: resaltar las dudas y corregirlas junto a la foto.
-2. Biblioteca: guardar cada libro y retomarlo.
-3. Exportar en PDF y EPUB.
-4. Instaladores.
+1. Biblioteca: guardar cada libro y retomarlo.
+2. Exportar en PDF y EPUB.
+3. Instaladores.
+
+## Teclas para revisar
+
+| Tecla | Qué hace |
+| --- | --- |
+| Alt + ↓ / ↑ | Siguiente duda o anterior |
+| ↓ / ↑ | Pone en el campo la siguiente sugerencia |
+| Enter | Guarda la palabra y pasa a la siguiente duda |
+| Esc | Cierra la corrección |
+| Ctrl + Z, o ⌘Z | Deshace. Con mayúsculas, rehace |
+| Ctrl + F, o ⌘F | Busca y reemplaza |
 
 ## Cómo probarla
 
@@ -40,7 +56,7 @@ npm run tauri dev
 
 | Carpeta | Qué tiene |
 | --- | --- |
-| `crates/tyto-nucleo` | Saca las páginas del PDF, lee el texto y arma los párrafos |
+| `crates/tyto-nucleo` | Saca las páginas del PDF, lee el texto, arma los párrafos y guarda las correcciones |
 | `src-tauri` | La app: lee en segundo plano y le cuenta el avance a la ventana |
 | `src` | La ventana, en TypeScript |
 | `fase0` | Herramienta para medir qué tan bien se lee |

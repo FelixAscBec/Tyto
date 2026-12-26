@@ -57,6 +57,18 @@ Casi todos los avisos de más son nombres propios y ortografía antigua, como «
 
 **Recursos.** Unos 2.1 s por página, o 2.8 s con los párrafos, y un pico de 2.9 GB de memoria con imágenes de 2,800 píxeles de alto.
 
+**Revisión.** Lo anterior es palabra por palabra. En la aplicación, además, no se marca lo que da igual:
+una raya que pudo ser guion, una cifra que pudo ir elevada ni un número romano.
+
+| Prueba | Errores marcados | Acierta la primera sugerencia | Avisos de más |
+| --- | ---: | ---: | ---: |
+| Fotos reales de celular, 5 páginas | 6 de 6 | 2 de 6 | 4.4 % |
+| Fotos simuladas, 16 páginas | 55 de 55 | 47 de 55 | 2.8 % |
+
+Son menos errores que en la tabla anterior porque armar los párrafos ya resuelve algunos, como el
+número de página pegado a una palabra. En las fotos reales la sugerencia falla sobre todo donde la luz
+borró la letra. En los dos libros completos salen de 5 a 12 dudas por página.
+
 **Párrafos.** Un párrafo está bien si es del tipo correcto y empieza y termina donde debe.
 
 | Prueba | Párrafos y notas correctos |
@@ -85,7 +97,9 @@ con la opción `load-dynamic` de `ort`, sin probar.
 ## Qué falta resolver
 
 - Zonas quemadas por la luz: la letra ya no existe en la foto. Hay que pedir otra foto.
-- El signo `¡` no existe para el modelo, y a veces lee la raya de diálogo `—` como un guion.
+- El signo `¡` no existe para el modelo, y a veces lee la raya de diálogo `—` como un guion. La
+  aplicación los propone, pero hay que aceptarlos.
+- Los avisos de más en libros antiguos: «fué» y «dió» no están en el diccionario actual.
 
 ## Cómo usarla
 
@@ -97,13 +111,14 @@ cargo run --release -p tyto-fase0 -- leer carpeta
 cargo run --release -p tyto-fase0 -- medir carpeta
 cargo run --release -p tyto-fase0 -- umbral fase0/resultados/medicion.json
 cargo run --release -p tyto-fase0 -- parrafos carpeta
+cargo run --release -p tyto-fase0 -- revision carpeta
 cargo run --release -p tyto-fase0 -- libro libro.pdf --desde 9 --paginas 20
 ```
 
 Para comparar con el modelo grande: `recursos/descargar.sh --medium`, 139 MB más.
 
-`medir` necesita la transcripción correcta en `foto.txt`, junto a `foto.jpg`, y `parrafos` la
-necesita en `foto.parrafos.txt`, con un párrafo por línea. Las fotos HEIC hay que
+`medir` necesita la transcripción correcta en `foto.txt`, junto a `foto.jpg`, y `parrafos` y
+`revision` la necesitan en `foto.parrafos.txt`, con un párrafo por línea. Las fotos HEIC hay que
 convertirlas antes a JPG.
 
 `fase0/fotos/`, `fase0/resultados/` y `recursos/` quedan fuera de git, salvo el script de descarga. En pantalla solo salen

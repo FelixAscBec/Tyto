@@ -2,11 +2,10 @@
 
 Convierte fotos de un libro en texto limpio, sin salir de tu computadora.
 
-Tyto abre un PDF con fotos de las páginas, endereza cada hoja, lee el texto y lo ordena en párrafos.
+Tyto abre un PDF o las fotos de las páginas, endereza cada hoja, lee el texto y lo ordena en párrafos.
 Todo ocurre en tu equipo: no sube nada a internet. Funciona en Windows, macOS y Linux.
 
-> En desarrollo. Ya lee y permite corregir, pero **todavía no guarda ni exporta**: al cerrar se pierde
-> el trabajo. Tyto pregunta antes.
+> En desarrollo. Ya lee, permite corregir y guarda cada libro, pero **todavía no exporta**.
 
 ## Qué hace ya
 
@@ -19,15 +18,29 @@ Todo ocurre en tu equipo: no sube nada a internet. Funciona en Windows, macOS y 
 - Sugiere correcciones, propone los signos `¡` y `—` que el OCR confunde, y permite deshacer.
 - Une y separa párrafos.
 - Busca y reemplaza en todo el libro, mostrando cada cambio antes de hacerlo.
+- Empieza desde un PDF o desde fotos JPG, PNG, WebP o HEIC, que se ordenan antes de leer.
+- Guarda solo cada página y cada corrección. Al abrir un libro, sigue donde te quedaste.
+- Pausa y reanuda la lectura, y permite agregar páginas después.
 
 En cinco fotos reales de celular se equivocó en 0.20 % de las letras. Las mediciones están en
 [fase0/README.md](fase0/README.md).
 
 ## Qué falta
 
-1. Biblioteca: guardar cada libro y retomarlo.
-2. Exportar en PDF y EPUB.
-3. Instaladores.
+1. Exportar en PDF y EPUB.
+2. Instaladores.
+
+## Dónde se guardan los libros
+
+Tyto copia el original, así que puedes mover o borrar tu archivo. Todo queda en una carpeta:
+
+| Sistema | Carpeta |
+| --- | --- |
+| Windows | `%APPDATA%\io.github.felixascbec.tyto` |
+| macOS | `~/Library/Application Support/io.github.felixascbec.tyto` |
+| Linux | `~/.local/share/io.github.felixascbec.tyto` |
+
+El historial para deshacer dura mientras el libro está abierto; las correcciones no se pierden.
 
 ## Teclas para revisar
 
@@ -56,7 +69,7 @@ npm run tauri dev
 
 | Carpeta | Qué tiene |
 | --- | --- |
-| `crates/tyto-nucleo` | Saca las páginas del PDF, lee el texto, arma los párrafos y guarda las correcciones |
+| `crates/tyto-nucleo` | Abre las páginas, lee el texto, arma los párrafos y guarda la biblioteca en SQLite |
 | `src-tauri` | La app: lee en segundo plano y le cuenta el avance a la ventana |
 | `src` | La ventana, en TypeScript |
 | `fase0` | Herramienta para medir qué tan bien se lee |

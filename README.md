@@ -97,7 +97,8 @@ Para sacar una versión, cambia el número en `Cargo.toml` y `package.json`, y s
 
 ## Licencia
 
-GPL-3.0. Los modelos PP-OCRv6, UVDoc y PP-DocLayoutV4 usan Apache 2.0. El diccionario español de
+GPL-3.0, con [un permiso adicional](recursos/licencias/permiso.txt) para incluir en el instalador de
+Windows las bibliotecas de Microsoft Visual C++. Los modelos PP-OCRv6, UVDoc y PP-DocLayoutV4 usan Apache 2.0. El diccionario español de
 Hunspell usa GPL-3.0, LGPL-3.0 o MPL-1.1. El PDF lo compone [Typst](https://typst.app), con Apache 2.0, y
 usa la letra Libertinus, con licencia OFL. Los modelos los ejecuta ONNX Runtime, con licencia MIT.
 

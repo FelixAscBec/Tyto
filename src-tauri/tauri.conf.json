@@ -56,6 +56,7 @@
       "../recursos/diccionario/index.aff": "recursos/diccionario/index.aff",
       "../recursos/diccionario/index.dic": "recursos/diccionario/index.dic",
       "../recursos/diccionario/license": "recursos/diccionario/license",
+      "../recursos/licencias/permiso.txt": "recursos/licencias/permiso.txt",
       "../recursos/licencias/componentes.txt": "recursos/licencias/componentes.txt",
       "../recursos/licencias/onnxruntime.txt": "recursos/licencias/onnxruntime.txt",
       "../LICENSE": "recursos/licencias/LICENSE"
@@ -65,13 +66,15 @@
       "signingIdentity": "-"
     },
     "windows": {
+      "bundleVCRuntime": true,
       "nsis": {
         "languages": ["Spanish"]
       }
     },
     "linux": {
       "deb": {
-        "section": "text"
+        "section": "text",
+        "depends": ["libc6 (>= 2.39)"]
       }
     }
   }

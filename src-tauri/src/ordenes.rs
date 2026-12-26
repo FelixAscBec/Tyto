@@ -384,11 +384,16 @@ pub fn recordar_lugar(estado: State<'_, Estado>, id: IdPalabra) -> Respuesta<()>
 pub fn licencias(app: AppHandle) -> Respuesta<String> {
     let leer = || {
         let carpeta = app.path().resource_dir()?.join("recursos/licencias");
-        let textos = ["LICENSE", "componentes.txt", "onnxruntime.txt"]
-            .iter()
-            .map(|archivo| fs::read_to_string(carpeta.join(archivo)))
-            .collect::<Result<Vec<_>, _>>()
-            .context("No se encontraron las licencias")?;
+        let textos = [
+            "permiso.txt",
+            "LICENSE",
+            "componentes.txt",
+            "onnxruntime.txt",
+        ]
+        .iter()
+        .map(|archivo| fs::read_to_string(carpeta.join(archivo)))
+        .collect::<Result<Vec<_>, _>>()
+        .context("No se encontraron las licencias")?;
         Ok(textos.join("\n\n"))
     };
     leer().map_err(explicar)

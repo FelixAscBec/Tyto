@@ -32,10 +32,14 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["app", "dmg", "nsis", "deb", "rpm", "appimage"],
     "category": "Productivity",
+    "publisher": "FelixAscBec",
+    "copyright": "© 2026 FelixAscBec. Licencia GPL-3.0.",
+    "homepage": "https://github.com/FelixAscBec/Tyto",
+    "shortDescription": "Convierte fotos de libros en texto limpio",
+    "longDescription": "Abre un PDF o las fotos de las páginas de un libro, lee el texto, ayuda a corregirlo y lo exporta en EPUB o PDF. Todo ocurre en tu computadora.",
     "license": "GPL-3.0-only",
-    "licenseFile": "../LICENSE",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -51,7 +55,24 @@
       "../recursos/modelos/pp-doclayoutv4.onnx": "recursos/modelos/pp-doclayoutv4.onnx",
       "../recursos/diccionario/index.aff": "recursos/diccionario/index.aff",
       "../recursos/diccionario/index.dic": "recursos/diccionario/index.dic",
-      "../recursos/diccionario/license": "recursos/diccionario/license"
+      "../recursos/diccionario/license": "recursos/diccionario/license",
+      "../recursos/licencias/componentes.txt": "recursos/licencias/componentes.txt",
+      "../recursos/licencias/onnxruntime.txt": "recursos/licencias/onnxruntime.txt",
+      "../LICENSE": "recursos/licencias/LICENSE"
+    },
+    "macOS": {
+      "minimumSystemVersion": "13.4",
+      "signingIdentity": "-"
+    },
+    "windows": {
+      "nsis": {
+        "languages": ["Spanish"]
+      }
+    },
+    "linux": {
+      "deb": {
+        "section": "text"
+      }
     }
   }
 }

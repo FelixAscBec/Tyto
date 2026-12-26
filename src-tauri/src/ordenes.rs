@@ -376,3 +376,26 @@ pub fn recordar_lugar(estado: State<'_, Estado>, id: IdPalabra) -> Respuesta<()>
         .con_el_libro(|libro| abrir(&estado.biblioteca).guardar_lugar(libro.id, id))
         .map_err(explicar)
 }
+
+// Acerca de Tyto
+
+/// La licencia de Tyto y las de todo lo que lleva dentro.
+#[tauri::command(async)]
+pub fn licencias(app: AppHandle) -> Respuesta<String> {
+    let leer = || {
+        let carpeta = app.path().resource_dir()?.join("recursos/licencias");
+        let textos = ["LICENSE", "componentes.txt", "onnxruntime.txt"]
+            .iter()
+            .map(|archivo| fs::read_to_string(carpeta.join(archivo)))
+            .collect::<Result<Vec<_>, _>>()
+            .context("No se encontraron las licencias")?;
+        Ok(textos.join("\n\n"))
+    };
+    leer().map_err(explicar)
+}
+
+#[tauri::command(async)]
+pub fn ver_codigo() -> Respuesta<()> {
+    tauri_plugin_opener::open_url(env!("CARGO_PKG_REPOSITORY"), None::<&str>)
+        .map_err(|e| e.to_string())
+}

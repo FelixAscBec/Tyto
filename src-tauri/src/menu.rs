@@ -9,10 +9,12 @@ pub fn crear(app: &App) -> tauri::Result<Menu<tauri::Wry>> {
     let propio =
         |id: &str, texto: &str, tecla: &str| MenuItem::with_id(app, id, texto, true, Some(tecla));
     let tyto = SubmenuBuilder::new(app, "Tyto")
-        .item(&PredefinedMenuItem::about(
+        .item(&MenuItem::with_id(
             app,
-            Some("Acerca de Tyto"),
-            None,
+            "acerca",
+            "Acerca de Tyto",
+            true,
+            None::<&str>,
         )?)
         .separator()
         .item(&PredefinedMenuItem::hide(app, Some("Ocultar Tyto"))?)
@@ -52,5 +54,5 @@ pub fn atender(app: &AppHandle, evento: MenuEvent) {
         return;
     };
     // Si la ventana ya se está cerrando, no hay nada que hacer con el error.
-    let _ = ventana.emit("menu", evento.id().as_ref());
+    let _ = ventana.emit(evento.id().as_ref(), ());
 }

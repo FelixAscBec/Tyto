@@ -21,6 +21,9 @@
         <h2>Todavía no hay libros</h2>
         <p>Elige un PDF o las fotos de las páginas, o suéltalos en esta ventana. Tyto guarda una copia aquí, en tu computadora.</p>
       </div>
+      <footer>
+        <button id="abrir-acerca" type="button">Acerca de Tyto</button>
+      </footer>
     </main>
 
     <form id="orden" hidden>
@@ -124,6 +127,25 @@
         <div class="fila">
           <button class="principal" value="guardar">Guardar</button>
           <button value="cancelar" formnovalidate>Cancelar</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="acerca" aria-labelledby="acerca-titulo">
+      <form method="dialog">
+        <h2 id="acerca-titulo">Tyto <span id="version"></span></h2>
+        <p>Convierte fotos de libros en texto limpio, sin sacarlas de tu computadora.</p>
+        <p>
+          Es software libre con licencia GPL-3.0: puedes usarlo, copiarlo y cambiarlo. Se entrega sin
+          ninguna garantía.
+        </p>
+        <details id="detalles-licencias">
+          <summary>Licencias de Tyto y de lo que incluye</summary>
+          <pre id="licencias" tabindex="0"></pre>
+        </details>
+        <div class="fila">
+          <button class="principal" autofocus>Cerrar</button>
+          <button id="ver-codigo" type="button">Ver el código</button>
         </div>
       </form>
     </dialog>

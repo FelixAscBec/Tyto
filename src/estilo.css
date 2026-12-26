@@ -216,6 +216,42 @@ dialog form {
   font-size: 14px;
 }
 
+/* Acerca de */
+
+#biblioteca {
+  display: flex;
+  flex-direction: column;
+}
+
+#biblioteca > footer {
+  margin-top: auto;
+  padding-top: 40px;
+  font-size: 13px;
+}
+
+#biblioteca > footer button {
+  padding: 5px 10px;
+  color: var(--tinta-suave);
+}
+
+#acerca form {
+  width: 560px;
+  max-width: 100%;
+  line-height: 1.5;
+}
+
+#licencias {
+  height: 260px;
+  overflow: auto;
+  margin-top: 8px;
+  padding: 10px;
+  background: var(--panel);
+  border: 1px solid var(--linea);
+  border-radius: 8px;
+  font-size: 11px;
+  white-space: pre-wrap;
+}
+
 /* Exportar */
 
 #exportacion form {

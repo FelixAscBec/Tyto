@@ -1,6 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
+import "./acerca";
 import * as biblioteca from "./biblioteca";
 import * as busqueda from "./busqueda";
 import * as exportacion from "./exportacion";

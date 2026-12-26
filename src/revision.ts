@@ -327,7 +327,8 @@ function pedirDeshacer(accion: "deshacer" | "rehacer") {
 }
 
 // En macOS las teclas de deshacer llegan por el menú.
-void listen<"deshacer" | "rehacer">("menu", ({ payload }) => pedirDeshacer(payload));
+void listen("deshacer", () => pedirDeshacer("deshacer"));
+void listen("rehacer", () => pedirDeshacer("rehacer"));
 
 document.addEventListener("keydown", (evento) => {
   const comando = evento.metaKey || evento.ctrlKey;

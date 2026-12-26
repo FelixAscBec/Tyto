@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use clap::{Args, ValueEnum};
+use clap::{ArgAction, Args, ValueEnum};
 use image::{DynamicImage, ImageDecoder, ImageReader, RgbImage};
 use ndarray::Axis;
 use oar_ocr::models::detection::db::DbGeometry;
@@ -43,8 +43,8 @@ impl Modelo {
 pub struct Ajustes {
     #[arg(long, value_enum, default_value = "small")]
     pub modelo: Modelo,
-    /// Endereza las hojas curvas antes de leer.
-    #[arg(long)]
+    /// Lee la foto tal como viene. Sin esto, primero se endereza la hoja.
+    #[arg(long = "sin-aplanar", action = ArgAction::SetFalse)]
     pub aplanar: bool,
     /// Vuelve a intentar los renglones que el detector descartó por estar pegados a otros.
     #[arg(long)]

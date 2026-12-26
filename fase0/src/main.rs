@@ -16,7 +16,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use degradar::Dano;
 use dudas::{Diccionario, LETRA_DUDOSA, LETRA_OMITIDA, SEGURA, formas_completas, sin_puntuacion};
-use metricas::{Paso, alinear_palabras, comparar_letras};
+use metricas::{Paso, alinear_palabras, comparar_letras, normalizar};
 use ocr::{Ajustes, Lector, Modelo, Renglon, abrir_foto, renglones_perdidos};
 use serde::{Deserialize, Serialize};
 
@@ -293,8 +293,8 @@ fn comparar(
     let letras = comparar_letras(correcto, &leido.join("\n"));
 
     let formas = formas_completas(renglones);
-    let correctas: Vec<String> = correcto.split_whitespace().map(String::from).collect();
-    let leidas: Vec<String> = formas.iter().map(|(p, _)| p.texto()).collect();
+    let correctas: Vec<String> = correcto.split_whitespace().map(normalizar).collect();
+    let leidas: Vec<String> = formas.iter().map(|(p, _)| normalizar(&p.texto())).collect();
     let mut perdidas = 0;
     let mut palabras = Vec::new();
     for paso in alinear_palabras(&correctas, &leidas) {

@@ -4,10 +4,12 @@
 //! mismo modelo, pero se decodifica su salida cruda para saber qué letra es dudosa.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use anyhow::{Context, Result, bail};
 use image::RgbImage;
 use ndarray::Axis;
+use oar_ocr::core::inference::set_ort_environment;
 use oar_ocr::models::detection::db::DbGeometry;
 use oar_ocr::models::recognition::{CRNNModel, CRNNModelBuilder};
 use oar_ocr::predictors::{
@@ -15,6 +17,7 @@ use oar_ocr::predictors::{
 };
 use oar_ocr::processors::{BoundingBox, LimitType, Point};
 use oar_ocr::utils::get_rotate_crop_image;
+use ort::logging::LogLevel;
 use serde::{Deserialize, Serialize};
 
 const RENGLONES_POR_LOTE: usize = 8;
@@ -68,6 +71,22 @@ impl Default for Ajustes {
             minimo_renglon: 0.5,
         }
     }
+}
+
+/// Va antes de cargar cualquier modelo.
+///
+/// `ort` pide de fábrica que ONNX Runtime le cuente a Microsoft cómo se usa. La versión que descarga
+/// no trae con qué enviarlo, pero aquí se apaga de todos modos: Tyto no manda nada a nadie.
+pub(crate) fn preparar_motor() -> Result<()> {
+    static LISTO: Mutex<bool> = Mutex::new(false);
+    let mut listo = LISTO.lock().unwrap_or_else(PoisonError::into_inner);
+    if !*listo {
+        let entorno = ort::init().with_telemetry(false).build()?;
+        entorno.set_log_level(LogLevel::Error);
+        set_ort_environment(entorno)?;
+        *listo = true;
+    }
+    Ok(())
 }
 
 /// Una letra leída, con lo seguro que está el modelo de ella.
@@ -193,6 +212,7 @@ pub struct Lector {
 
 impl Lector {
     pub fn nuevo(modelos: &Path, ajustes: Ajustes) -> Result<Self> {
+        preparar_motor()?;
         let modelo = ajustes.modelo;
         let archivo = |nombre: String| -> Result<PathBuf> {
             let ruta = modelos.join(&nombre);
@@ -631,6 +651,13 @@ pub(crate) mod pruebas {
     use super::*;
 
     const ABC: [char; 4] = ['\0', 'a', 'b', ' '];
+
+    #[test]
+    fn el_motor_se_prepara_una_sola_vez() {
+        preparar_motor().unwrap();
+        // Si lo volviera a crear, fallaría: solo puede haber uno.
+        preparar_motor().unwrap();
+    }
 
     #[test]
     fn repetidas_seguidas_son_una_letra_y_con_blanco_son_dos() {

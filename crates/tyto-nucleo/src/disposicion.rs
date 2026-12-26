@@ -7,7 +7,7 @@ use image::RgbImage;
 use oar_ocr::predictors::{LayoutDetectionConfig, LayoutDetectionPredictor};
 use serde::{Deserialize, Serialize};
 
-use crate::ocr::{Caja, Palabra, Renglon, ordenar};
+use crate::ocr::{Caja, Palabra, Renglon, ordenar, preparar_motor};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -108,6 +108,7 @@ impl Disposicion {
         if !modelo.is_file() {
             bail!("falta el modelo {}", modelo.display());
         }
+        preparar_motor()?;
         Ok(Self(
             LayoutDetectionPredictor::builder()
                 .model_name("pp-doclayoutv4")

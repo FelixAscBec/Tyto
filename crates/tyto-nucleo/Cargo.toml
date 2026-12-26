@@ -17,6 +17,8 @@ heif-oxide = "0.4"
 image.workspace = true
 ndarray = "0.17"
 oar-ocr = "=0.12.0"
+# La misma que usa `oar-ocr`, para apagar su telemetría.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std"] }
 rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"] }
 serde.workspace = true
 serde_json.workspace = true

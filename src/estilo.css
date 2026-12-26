@@ -8,7 +8,14 @@
   --marca: light-dark(#6631d7, #a98bf5);
   --sobre-marca: light-dark(#ffffff, #1b1427);
   --alerta: light-dark(#a3221a, #ff9d94);
+  --desconocida: light-dark(#ffd9d6, #5c2723);
+  --desconocida-linea: light-dark(#b3261e, #ff9d94);
+  --dudosa: light-dark(#ffeb9c, #544510);
+  --dudosa-linea: light-dark(#8a6400, #ffd54a);
+  /* Las fotos son claras aunque la ventana esté oscura. */
+  --marca-en-foto: #6631d7;
   font-family: system-ui, sans-serif;
+  accent-color: var(--marca);
   color: var(--tinta);
   background: var(--fondo);
 }
@@ -36,8 +43,12 @@ button {
   white-space: nowrap;
 }
 
-button:hover {
+button:hover:enabled {
   border-color: var(--marca);
+}
+
+button:disabled {
+  opacity: 0.45;
 }
 
 :focus-visible {
@@ -53,39 +64,313 @@ button.principal {
   padding: 12px 22px;
 }
 
-/* Inicio */
-
-#inicio {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
-  padding: 32px;
-  text-align: center;
-}
-
-#inicio.soltar {
-  outline: 3px dashed var(--marca);
-  outline-offset: -20px;
-}
-
-#inicio h1 {
-  font-size: 44px;
-}
-
-#inicio p {
-  max-width: 44ch;
-  line-height: 1.5;
-}
-
 .ayuda {
   color: var(--tinta-suave);
 }
 
-#error {
+.fallo,
+#aviso {
   color: var(--alerta);
+}
+
+.separador {
+  flex: 1;
+}
+
+/* Biblioteca */
+
+#biblioteca,
+#orden {
+  height: 100%;
+  overflow-y: auto;
+  padding: 28px 36px 48px;
+}
+
+#biblioteca.soltar {
+  outline: 3px dashed var(--marca);
+  outline-offset: -14px;
+}
+
+#biblioteca > header,
+#orden > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 24px;
+}
+
+#biblioteca h1 {
+  flex: 1;
+  font-size: 30px;
+}
+
+#filtro {
+  width: 260px;
+}
+
+#aviso {
+  margin-bottom: 20px;
+}
+
+#vacia {
+  display: grid;
+  gap: 10px;
+  max-width: 48ch;
+  margin: 14vh auto 0;
+  text-align: center;
+  line-height: 1.5;
+}
+
+#libros {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 32px 24px;
+}
+
+.libro {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+}
+
+.portada {
+  height: 280px;
+  padding: 0;
+  overflow: hidden;
+  background: var(--panel);
+  white-space: normal;
+  font-size: 18px;
+}
+
+.portada img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+
+.libro h2 {
+  font-size: 16px;
+  margin-top: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.avance {
+  display: grid;
+  gap: 6px;
+}
+
+/* Lo que aparece y desaparece no debe mover los botones de debajo. */
+.libro .ayuda {
+  min-height: 1.3em;
+}
+
+.libro .autor:empty,
+.libro .fallo:empty {
+  display: none;
+}
+
+.libro progress {
+  width: 100%;
+  accent-color: var(--marca);
+}
+
+.libro .fila {
+  margin-top: 4px;
+}
+
+.libro .fila button {
+  padding: 5px 10px;
+}
+
+dialog {
+  margin: auto;
+  border: 1px solid var(--linea);
+  border-radius: 12px;
+  padding: 24px;
+  color: var(--tinta);
+  background: var(--fondo);
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+
+dialog form {
+  display: grid;
+  gap: 14px;
+  width: 340px;
+}
+
+dialog label:not(.opcion) {
+  display: grid;
+  gap: 4px;
+}
+
+dialog form {
+  font-size: 14px;
+}
+
+/* Acerca de */
+
+#biblioteca {
+  display: flex;
+  flex-direction: column;
+}
+
+#biblioteca > footer {
+  margin-top: auto;
+  padding-top: 40px;
+  font-size: 13px;
+}
+
+#biblioteca > footer button {
+  padding: 5px 10px;
+  color: var(--tinta-suave);
+}
+
+#acerca form {
+  width: 560px;
+  max-width: 100%;
+  line-height: 1.5;
+}
+
+#licencias {
+  height: 260px;
+  overflow: auto;
+  margin-top: 8px;
+  padding: 10px;
+  background: var(--panel);
+  border: 1px solid var(--linea);
+  border-radius: 8px;
+  font-size: 11px;
+  white-space: pre-wrap;
+}
+
+/* Exportar */
+
+#exportacion form {
+  width: 440px;
+}
+
+fieldset {
+  display: grid;
+  gap: 6px;
+  border: 0;
+  padding: 0;
+}
+
+legend {
+  padding: 0;
+  margin-bottom: 6px;
+}
+
+#capitulos {
+  max-height: 140px;
+  overflow-y: auto;
+  padding-left: 28px;
+  margin-top: 6px;
+  line-height: 1.5;
+}
+
+#avisos {
+  display: grid;
+  gap: 6px;
+  padding-left: 18px;
+  line-height: 1.4;
+}
+
+#avisos:empty {
+  display: none;
+}
+
+/* Tiene su lugar desde el principio, para que los botones de abajo no se muevan. */
+#exportado {
+  min-height: 36px;
+}
+
+#resultado {
+  flex: 1;
+  line-height: 1.4;
+}
+
+/* Ordenar fotos */
+
+#campo-titulo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#titulo-nuevo {
+  width: 280px;
+}
+
+#cuantas {
+  color: var(--tinta-suave);
+  margin-bottom: 16px;
+}
+
+#fotos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 20px;
+  padding: 0;
+  list-style: none;
+}
+
+#fotos li {
+  counter-increment: pagina;
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+#fotos li::before {
+  content: "Página " counter(pagina);
+  font-weight: 600;
+}
+
+#fotos li.arrastrada {
+  cursor: grabbing;
+  opacity: 0.5;
+}
+
+.miniatura {
+  display: grid;
+  place-items: center;
+  height: 210px;
+  overflow: hidden;
+  background: var(--panel);
+  border: 1px solid var(--linea);
+  border-radius: 6px;
+  color: var(--tinta-suave);
+  text-align: center;
+}
+
+.miniatura img {
+  max-width: 100%;
+  max-height: 210px;
+}
+
+.archivo {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--tinta-suave);
+}
+
+#fotos button {
+  padding: 4px 9px;
 }
 
 /* Lectura */
@@ -101,22 +386,30 @@ button.principal {
   display: flex;
   align-items: center;
   gap: 16px;
-  padding: 12px 20px;
+  padding: 10px 20px;
   border-bottom: 1px solid var(--linea);
 }
 
 #nombre {
   flex: 1;
+  min-width: 120px;
   font-size: 16px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-#avance {
+#avance,
+#cuenta {
   color: var(--tinta-suave);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+#avance {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 #barra {
@@ -124,29 +417,51 @@ button.principal {
   accent-color: var(--marca);
 }
 
-#lectura > section {
-  overflow-y: auto;
-  padding: 20px 36px 48px;
+.fila {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
-#lectura > section:last-of-type {
-  background: var(--panel);
-  border-left: 1px solid var(--linea);
+/* Texto */
+
+#lado-texto {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
-#lectura > section > h2 {
-  font-size: 13px;
-  color: var(--tinta-suave);
-  margin-bottom: 16px;
+.herramientas {
+  display: flex;
+  /* En una pantalla angosta los botones no caben en un renglón. */
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--linea);
+  font-size: 14px;
+}
+
+.herramientas button,
+#mesa button,
+#busqueda button {
+  padding: 6px 10px;
 }
 
 #texto {
-  max-width: 68ch;
-  margin-inline: auto;
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px max(28px, (100% - 66ch) / 2) 48px;
   font-family: "Iowan Old Style", "Palatino Linotype", Palatino, "Noto Serif", Georgia, serif;
   font-size: 18px;
   line-height: 1.6;
-  user-select: text;
+}
+
+/* En un libro largo, solo se dibujan los párrafos que se ven. */
+#texto > * {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 90px;
 }
 
 #texto h2,
@@ -154,11 +469,20 @@ button.principal {
   line-height: 1.3;
   text-align: center;
   margin: 1.6em 0 0.8em;
+  /* Para que quepa el borde de la palabra elegida. */
+  padding-block: 5px;
 }
 
 #texto p {
   text-indent: 1.4em;
   overflow-wrap: break-word;
+}
+
+#texto .pie_de_foto {
+  font-size: 15px;
+  font-style: italic;
+  text-align: center;
+  text-indent: 0;
 }
 
 #texto .nota {
@@ -177,6 +501,103 @@ button.principal {
   margin: 20px auto;
 }
 
+#texto [data-id] {
+  cursor: pointer;
+  border-radius: 3px;
+}
+
+/* El color no es la única señal: lo desconocido va ondulado y la letra dudosa, subrayada. */
+#texto .desconocida {
+  background: var(--desconocida);
+  color: var(--tinta);
+  text-decoration: underline wavy var(--desconocida-linea) 1px;
+  text-underline-offset: 4px;
+}
+
+#texto .letras,
+#texto .signo {
+  background: var(--dudosa);
+  color: var(--tinta);
+}
+
+#texto .letras u {
+  text-decoration: underline var(--dudosa-linea) 3px;
+  text-underline-offset: 4px;
+}
+
+#texto .elegida {
+  outline: 3px solid var(--marca);
+  outline-offset: 1px;
+}
+
+/* Mesa de corrección */
+
+#mesa {
+  display: grid;
+  gap: 10px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--linea);
+  background: var(--panel);
+  font-size: 14px;
+}
+
+#mesa > .fila:first-child {
+  flex-wrap: nowrap;
+}
+
+#recortes {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  flex-shrink: 0;
+  max-width: 60%;
+}
+
+.recorte {
+  flex-shrink: 0;
+  border: 1px solid var(--linea);
+  border-radius: 4px;
+  background-repeat: no-repeat;
+}
+
+#motivo {
+  flex: 1;
+  line-height: 1.4;
+}
+
+input:not([type="checkbox"], [type="radio"]),
+select {
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  background: var(--fondo);
+  border: 1px solid var(--linea);
+  border-radius: 8px;
+  padding: 7px 10px;
+}
+
+#palabra {
+  font-size: 18px;
+  width: 15ch;
+  flex-grow: 1;
+  max-width: 26ch;
+}
+
+.sugerencia {
+  border-color: var(--marca);
+  font-size: 16px;
+}
+
+/* Páginas */
+
+#lado-paginas,
+#busqueda {
+  overflow-y: auto;
+  padding: 20px 28px 48px;
+  background: var(--panel);
+  border-left: 1px solid var(--linea);
+}
+
 #paginas {
   display: grid;
   gap: 24px;
@@ -187,9 +608,26 @@ button.principal {
   gap: 8px;
 }
 
-#paginas img {
+.marco {
+  position: relative;
+  cursor: pointer;
+}
+
+.marco img {
+  display: block;
   width: 100%;
+  height: auto;
   border: 1px solid var(--linea);
+}
+
+.marca {
+  position: absolute;
+  border: 3px solid var(--marca-en-foto);
+  border-radius: 4px;
+  margin: -5px -8px;
+  padding: 2px 5px;
+  box-sizing: content-box;
+  pointer-events: none;
 }
 
 #paginas figcaption {
@@ -199,4 +637,63 @@ button.principal {
 
 #paginas .fallo {
   color: var(--alerta);
+}
+
+/* Búsqueda */
+
+#consulta {
+  display: grid;
+  gap: 12px;
+  font-size: 14px;
+}
+
+#consulta label:not(.opcion) {
+  display: grid;
+  gap: 4px;
+}
+
+.opcion {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#consulta .opcion {
+  margin-right: 12px;
+}
+
+#encontradas {
+  color: var(--tinta-suave);
+}
+
+#resultados {
+  list-style: none;
+  padding: 0;
+  margin-top: 12px;
+}
+
+#resultados li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  border-top: 1px solid var(--linea);
+}
+
+#resultados button {
+  flex: 1;
+  border: 0;
+  text-align: left;
+  white-space: normal;
+  line-height: 1.5;
+  padding: 10px 0;
+}
+
+#resultados del {
+  color: var(--alerta);
+  margin-right: 4px;
+}
+
+#resultados ins {
+  text-decoration: none;
+  font-weight: 700;
 }

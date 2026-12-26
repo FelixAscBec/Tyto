@@ -1,0 +1,21 @@
+TYTO
+Copyright (C) 2026 FelixAscBec
+https://github.com/FelixAscBec/Tyto
+
+Tyto es software libre: puedes redistribuirlo o modificarlo según los términos de la versión 3 de la
+Licencia Pública General de GNU, que está más abajo. Se distribuye con la esperanza de que sea útil,
+pero SIN NINGUNA GARANTÍA.
+
+Permiso adicional según la sección 7 de esa licencia
+
+El instalador de Windows incluye las bibliotecas de ejecución de Microsoft Visual C++. Puedes
+distribuir Tyto, o una versión modificada, junto con ellas:
+
+  Additional permission under GNU GPL version 3 section 7
+
+  If you modify this Program, or any covered work, by linking or combining it with the Microsoft
+  Visual C++ runtime libraries (or a modified version of those libraries), containing parts covered
+  by the terms of the Microsoft Software License Terms for Visual Studio, the licensors of this
+  Program grant you additional permission to convey the resulting work.
+
+Quien modifique Tyto puede quitar este permiso de su versión.

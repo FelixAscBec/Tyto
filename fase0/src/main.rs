@@ -20,10 +20,14 @@ use tyto_nucleo::disposicion::Tipo;
 use tyto_nucleo::dudas::{
     Diccionario, LETRA_DUDOSA, LETRA_OMITIDA, SEGURA, formas_completas, sin_puntuacion,
 };
+use tyto_nucleo::edicion::{self, Edicion, Pieza, Portada};
 use tyto_nucleo::libro::{LectorDeLibros, Libro};
-use tyto_nucleo::ocr::{Ajustes, Lector, Renglon, abrir_foto, renglones_perdidos};
+use tyto_nucleo::ocr::{Ajustes, Caja, Lector, Renglon, renglones_perdidos};
+use tyto_nucleo::original::{abrir_foto, es_foto, ordenar_por_nombre};
 use tyto_nucleo::parrafos::Parrafo;
 use tyto_nucleo::pdf::ArchivoPdf;
+use tyto_nucleo::revision::{Duda, Revision};
+use tyto_nucleo::{epub, impresion};
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -64,9 +68,21 @@ enum Orden {
         paginas: Option<usize>,
         #[arg(long, default_value = "fase0/resultados/libro.txt")]
         salida: PathBuf,
+        /// Guarda también el EPUB y el PDF, junto al texto.
+        #[arg(long)]
+        exportar: bool,
+    },
+    /// Hace el EPUB y el PDF de un libro ya armado, para revisar cómo quedan.
+    Exportar {
+        #[arg(default_value = "fase0/muestra/edicion.json")]
+        edicion: PathBuf,
+        #[arg(long, default_value = "fase0/resultados/muestra")]
+        salida: PathBuf,
     },
     /// Compara los párrafos de cada foto con los correctos: `foto.jpg` junto a `foto.parrafos.txt`.
     Parrafos { carpeta: PathBuf },
+    /// Cuenta cuántos errores se marcan y si la sugerencia es la correcta. Usa `foto.parrafos.txt`.
+    Revision { carpeta: PathBuf },
     /// Prueba varios umbrales de duda con lo que guardó `medir`.
     Umbral { mediciones: Vec<PathBuf> },
     /// Crea fotos simuladas a partir de páginas limpias en PNG.
@@ -143,8 +159,18 @@ fn main() -> Result<()> {
             desde,
             paginas,
             salida,
-        } => libro(&opciones, origen, *desde, *paginas, salida),
+            exportar,
+        } => libro(&opciones, origen, *desde, *paginas, salida, *exportar),
+        Orden::Exportar { edicion, salida } => {
+            let mut libro: Edicion = serde_json::from_str(&fs::read_to_string(edicion)?)?;
+            let carpeta = edicion.parent().unwrap_or(Path::new(""));
+            for imagen in &mut libro.imagenes {
+                *imagen = carpeta.join(&*imagen);
+            }
+            exportar(&libro, salida)
+        }
         Orden::Parrafos { carpeta } => parrafos(&opciones, carpeta).map(|_| ()),
+        Orden::Revision { carpeta } => revision(&opciones, carpeta),
         Orden::Umbral { mediciones } => umbral(mediciones),
         Orden::Degradar { limpias, salida } => simular(limpias, salida),
         Orden::Humo { muestra, maximo } => {
@@ -231,6 +257,14 @@ fn leer(opciones: &Opciones, carpeta: &Path, ajustes: Ajustes, salida: &Path) ->
     fila("TOTAL", total, tiempo);
     println!("\nTextos en {}", salida.display());
     Ok(())
+}
+
+fn abrir(opciones: &Opciones) -> Result<(LectorDeLibros, Diccionario)> {
+    let recursos = &opciones.recursos;
+    Ok((
+        LectorDeLibros::abrir(&recursos.join("modelos"), Ajustes::default())?,
+        Diccionario::abrir(&recursos.join("diccionario"))?,
+    ))
 }
 
 fn leer_foto(lector: &Lector, ruta: &Path) -> Result<(Vec<Lectura>, f64)> {
@@ -452,20 +486,35 @@ fn libro(
     desde: usize,
     cuantas: Option<usize>,
     salida: &Path,
+    con_archivos: bool,
 ) -> Result<()> {
-    let lector = LectorDeLibros::abrir(&opciones.recursos, Ajustes::default())?;
+    let (lector, diccionario) = abrir(opciones)?;
     let mut libro = Libro::default();
+    let mut anchos: Vec<f32> = Vec::new();
+    let recortes = salida.with_extension("imagenes");
+    let archivo = |hoja: usize, caja: &Caja| {
+        recortes.join(format!("{hoja}-{:.0}-{:.0}.jpg", caja.x0, caja.y0))
+    };
+    if con_archivos {
+        fs::create_dir_all(&recortes)?;
+    }
     let mut leer = |titulo: String, foto: RgbImage| -> Result<()> {
         let inicio = Instant::now();
         let antes = libro.parrafos().len();
-        for (_, pagina) in lector.leer(foto)? {
+        for (imagen, pagina) in lector.leer(foto)? {
+            if con_archivos {
+                for (caja, recorte) in pagina.recortes(&imagen) {
+                    recorte.save(archivo(anchos.len(), &caja))?;
+                }
+            }
+            anchos.push(pagina.ancho as f32);
             let tipos: Vec<String> = pagina
                 .bloques
                 .iter()
                 .map(|b| format!("{:?}", b.tipo))
                 .collect();
             let huecos = pagina.renglones_perdidos;
-            let cambio = libro.agregar(pagina.bloques, &lector.diccionario);
+            let cambio = libro.agregar(pagina.bloques, &diccionario);
             println!(
                 "{titulo:<16} párrafos {antes:>3} → {:<3} cambia desde {cambio:>3}  huecos {huecos}  {:>4.1} s  {}",
                 libro.parrafos().len(),
@@ -498,6 +547,77 @@ fn libro(
         "\n{} párrafos en {}",
         libro.parrafos().len(),
         salida.display()
+    );
+
+    let inicio = Instant::now();
+    let vista = Revision::default().ver(libro.parrafos(), &diccionario);
+    let tardo = inicio.elapsed().as_millis();
+    let palabras: Vec<_> = vista.iter().flat_map(|p| &p.palabras).collect();
+    let cuenta = |es: fn(&Duda) -> bool| {
+        palabras
+            .iter()
+            .filter(|p| p.duda.as_ref().is_some_and(es))
+            .count()
+    };
+    println!(
+        "{} palabras: {} desconocidas, {} con letras dudosas y {} signos por proponer ({tardo} ms)",
+        palabras.len(),
+        cuenta(|d| matches!(d, Duda::Desconocida)),
+        cuenta(|d| matches!(d, Duda::Letras { .. })),
+        cuenta(|d| matches!(d, Duda::Signo(_))),
+    );
+
+    let (capitulos, imagenes) = edicion::armar(
+        &vista,
+        &Portada::Letras,
+        |hoja| anchos[hoja],
+        |lugar| archivo(lugar.pagina, &lugar.caja),
+    );
+    let notas = vista.iter().filter(|p| p.tipo == Tipo::Nota).count();
+    let sueltas = capitulos
+        .iter()
+        .flat_map(|c| &c.piezas)
+        .filter(|p| matches!(p, Pieza::NotaSuelta { .. }))
+        .count();
+    println!(
+        "{} capítulos con título, {} imágenes y {notas} párrafos de notas: {sueltas} notas sin su llamada",
+        capitulos.iter().filter(|c| !c.titulo.is_empty()).count(),
+        imagenes.len(),
+    );
+    if con_archivos {
+        let edicion = Edicion {
+            titulo: "Prueba".to_string(),
+            autor: String::new(),
+            identificador: "0".repeat(32),
+            portada: Portada::Letras,
+            capitulos,
+            imagenes,
+        };
+        exportar(&edicion, salida)?;
+    }
+    Ok(())
+}
+
+fn exportar(edicion: &Edicion, salida: &Path) -> Result<()> {
+    if let Some(carpeta) = salida.parent() {
+        fs::create_dir_all(carpeta)?;
+    }
+    let inicio = Instant::now();
+    let archivo = salida.with_extension("epub");
+    let portada = impresion::portada(edicion)?;
+    epub::escribir(edicion, &portada, fs::File::create(&archivo)?)?;
+    println!(
+        "{} en {:.1} s",
+        archivo.display(),
+        inicio.elapsed().as_secs_f64()
+    );
+    let inicio = Instant::now();
+    let archivo = salida.with_extension("pdf");
+    fs::write(&archivo, impresion::pdf(edicion)?)?;
+    println!(
+        "{} en {:.1} s",
+        archivo.display(),
+        inicio.elapsed().as_secs_f64()
     );
     Ok(())
 }
@@ -532,7 +652,7 @@ fn nombre_del_tipo(tipo: Tipo) -> String {
 ///
 /// Devuelve si todos salieron bien.
 fn parrafos(opciones: &Opciones, carpeta: &Path) -> Result<bool> {
-    let lector = LectorDeLibros::abrir(&opciones.recursos, Ajustes::default())?;
+    let (lector, diccionario) = abrir(opciones)?;
     println!(
         "{:<20} {:>8} {:>8} {:>8}",
         "foto", "bien", "esperados", "de más"
@@ -545,7 +665,7 @@ fn parrafos(opciones: &Opciones, carpeta: &Path) -> Result<bool> {
         }
         let mut libro = Libro::default();
         for (_, pagina) in lector.leer(abrir_foto(&ruta)?)? {
-            libro.agregar(pagina.bloques, &lector.diccionario);
+            libro.agregar(pagina.bloques, &diccionario);
         }
         let leido = escribir(libro.parrafos());
         let salida = Path::new("fase0/resultados/parrafos");
@@ -580,6 +700,72 @@ fn parrafos(opciones: &Opciones, carpeta: &Path) -> Result<bool> {
     Ok(bien == esperados && de_mas == 0)
 }
 
+fn revision(opciones: &Opciones, carpeta: &Path) -> Result<()> {
+    let (lector, diccionario) = abrir(opciones)?;
+    println!(
+        "{:<20} {:>8} {:>5} {:>9} {:>9} {:>9} {:>7}",
+        "foto", "palabras", "mal", "marcadas", "primera", "alguna", "de más"
+    );
+    let mut total = [0usize; 6];
+    let mostrar = |titulo: &str, n: [usize; 6]| {
+        println!(
+            "{titulo:<20} {:>8} {:>5} {:>9} {:>9} {:>9} {:>7}",
+            n[0], n[1], n[2], n[3], n[4], n[5]
+        );
+    };
+    let mut lento = 0.0f64;
+    for ruta in fotos(carpeta)? {
+        let correcto = ruta.with_extension("parrafos.txt");
+        if !correcto.is_file() {
+            continue;
+        }
+        let mut libro = Libro::default();
+        for (_, pagina) in lector.leer(abrir_foto(&ruta)?)? {
+            libro.agregar(pagina.bloques, &diccionario);
+        }
+        let revision = Revision::default();
+        let vista = revision.ver(libro.parrafos(), &diccionario);
+        let leidas: Vec<_> = vista.iter().flat_map(|p| &p.palabras).collect();
+        let correctas: Vec<String> = fs::read_to_string(correcto)?
+            .lines()
+            .filter_map(|l| l.split_once("] "))
+            .flat_map(|(_, texto)| texto.split_whitespace())
+            .map(normalizar)
+            .collect();
+        let textos: Vec<String> = leidas.iter().map(|p| normalizar(&p.texto)).collect();
+        let mut n = [leidas.len(), 0, 0, 0, 0, 0];
+        for paso in alinear_palabras(&correctas, &textos) {
+            let (correcta, j) = match paso {
+                Paso::Falta(_) => continue,
+                Paso::Pareja(i, j) => (correctas[i].as_str(), j),
+                Paso::Sobra(j) => ("", j),
+            };
+            let marcada = leidas[j].duda.is_some();
+            if correcta == textos[j] {
+                n[5] += usize::from(marcada);
+                continue;
+            }
+            n[1] += 1;
+            n[2] += usize::from(marcada);
+            let inicio = Instant::now();
+            let detalle = revision.detalle(leidas[j].id, libro.parrafos(), &vista, &diccionario);
+            lento = lento.max(inicio.elapsed().as_secs_f64());
+            // Una sugerencia puede separar dos palabras que el OCR pegó.
+            let sirve = |s: &String| s.split(' ').next() == Some(correcta);
+            let sugerencias = detalle.map(|d| d.sugerencias).unwrap_or_default();
+            n[3] += usize::from(sugerencias.first().is_some_and(sirve));
+            n[4] += usize::from(sugerencias.iter().any(sirve));
+        }
+        mostrar(&nombre(&ruta), n);
+        for (suma, n) in total.iter_mut().zip(n) {
+            *suma += n;
+        }
+    }
+    mostrar("TOTAL", total);
+    println!("La sugerencia más lenta tardó {:.0} ms", lento * 1000.0);
+    Ok(())
+}
+
 fn simular(limpias: &Path, salida: &Path) -> Result<()> {
     for ruta in fotos(limpias)? {
         let limpia = abrir_foto(&ruta)?;
@@ -607,18 +793,11 @@ fn fotos(carpeta: &Path) -> Result<Vec<PathBuf>> {
         fs::read_dir(carpeta).with_context(|| format!("no pude abrir {}", carpeta.display()))?
     {
         let ruta = entrada?.path();
-        let tipo = ruta
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or_default()
-            .to_lowercase();
-        match tipo.as_str() {
-            "jpg" | "jpeg" | "png" | "webp" => rutas.push(ruta),
-            "heic" | "heif" => println!("{} es HEIC: conviértela a JPG primero", nombre(&ruta)),
-            _ => {}
+        if es_foto(&ruta) {
+            rutas.push(ruta);
         }
     }
-    rutas.sort();
+    ordenar_por_nombre(&mut rutas);
     if rutas.is_empty() {
         bail!("no hay fotos en {}", carpeta.display());
     }

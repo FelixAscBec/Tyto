@@ -1,4 +1,4 @@
-[subtitulo] CAPÍTULO III
+[titulo] CAPÍTULO III
 [texto] El taller de Ibáñez olía a barniz y a lluvia vieja. Nadie recordaba cuándo se había cerrado la puerta por última vez; quizá porque nunca hubo llave. Adentro, los relojes marcaban horas distintas, y él sostenía, sin avergonzarse, que todas eran ciertas.
 [texto] —¿Cuál de ellos funciona? —preguntó la niña.
 [texto] —Todos —contestó el relojero—. Lo que falla es el día.

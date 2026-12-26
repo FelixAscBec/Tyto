@@ -1,18 +1,78 @@
 // En Windows evita que se abra una consola detrás de la ventana.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod lectura;
+mod abierto;
+mod estado;
+mod fotos;
+#[cfg(target_os = "macos")]
+mod menu;
+mod ordenes;
 
-use lectura::Estado;
+use std::error::Error;
+
+use estado::Estado;
+use tauri::Manager;
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 fn main() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
+        // Dos ventanas leyendo el mismo libro se pisarían: la segunda muestra la primera.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(ventana) = app.get_webview_window("main") {
+                let _ = ventana.unminimize();
+                let _ = ventana.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
-        .manage(Estado::default())
+        .setup(|app| {
+            match Estado::nuevo(&app.path().app_data_dir()?) {
+                Ok(estado) => app.manage(estado),
+                // Sin biblioteca no hay nada que mostrar: se explica y se cierra.
+                Err(error) => return explicar_y_salir(app, &error),
+            };
+            // Solo sirven mientras se ordenan las fotos de un libro nuevo.
+            let _ = std::fs::remove_dir_all(app.path().app_cache_dir()?.join("miniaturas"));
+            #[cfg(target_os = "macos")]
+            app.set_menu(menu::crear(app)?)?;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
-            lectura::leer_pdf,
-            lectura::detener
-        ])
-        .run(tauri::generate_context!())
+            ordenes::biblioteca,
+            ordenes::crear_de_pdf,
+            ordenes::crear_de_fotos,
+            ordenes::cambiar_ficha,
+            ordenes::borrar_libro,
+            ordenes::ordenar_fotos,
+            ordenes::miniatura,
+            ordenes::abrir_libro,
+            ordenes::pausar,
+            ordenes::seguir_leyendo,
+            ordenes::agregar_fotos,
+            ordenes::revisar,
+            ordenes::detalle,
+            ordenes::buscar,
+            ordenes::recordar_lugar,
+            ordenes::resumen,
+            ordenes::exportar,
+            ordenes::mostrar_en_carpeta,
+            ordenes::licencias,
+            ordenes::ver_codigo,
+        ]);
+    #[cfg(target_os = "macos")]
+    let app = app.on_menu_event(menu::atender);
+    app.run(tauri::generate_context!())
         .expect("no se pudo abrir la ventana de Tyto");
+}
+
+fn explicar_y_salir(app: &tauri::App, error: &anyhow::Error) -> Result<(), Box<dyn Error>> {
+    if let Some(ventana) = app.get_webview_window("main") {
+        ventana.hide()?;
+    }
+    let salir = app.handle().clone();
+    app.dialog()
+        .message(format!("{error:#}"))
+        .title("Tyto no puede abrir la biblioteca")
+        .kind(MessageDialogKind::Error)
+        .show(move |_| salir.exit(1));
+    Ok(())
 }

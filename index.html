@@ -8,30 +8,186 @@
     <script type="module" src="/src/main.ts"></script>
   </head>
   <body>
-    <main id="inicio">
-      <h1>Tyto</h1>
-      <p>De las fotos de un libro a texto limpio, sin salir de tu computadora.</p>
-      <button id="elegir" class="principal" type="button">Elegir un PDF</button>
-      <p class="ayuda">También puedes soltar el archivo en esta ventana.</p>
-      <p id="error" role="alert" hidden></p>
+    <main id="biblioteca">
+      <header>
+        <h1>Biblioteca</h1>
+        <input id="filtro" type="search" placeholder="Buscar por título o autor" aria-label="Buscar por título o autor" />
+        <button id="nuevo-fotos" type="button">Nuevo desde fotos</button>
+        <button id="nuevo-pdf" class="principal" type="button">Nuevo desde un PDF</button>
+      </header>
+      <p id="aviso" role="alert" hidden></p>
+      <div id="libros"></div>
+      <div id="vacia" hidden>
+        <h2>Todavía no hay libros</h2>
+        <p>Elige un PDF o las fotos de las páginas, o suéltalos en esta ventana. Tyto guarda una copia aquí, en tu computadora.</p>
+      </div>
+      <footer>
+        <button id="abrir-acerca" type="button">Acerca de Tyto</button>
+      </footer>
     </main>
+
+    <form id="orden" hidden>
+      <header>
+        <button id="cancelar-orden" type="button">Cancelar</button>
+        <label id="campo-titulo">Título <input id="titulo-nuevo" /></label>
+        <span class="separador"></span>
+        <button id="por-nombre" type="button">Ordenar por nombre</button>
+        <button id="al-reves" type="button">Invertir</button>
+        <button id="mas-fotos" type="button">Agregar fotos</button>
+        <button id="crear" class="principal" type="submit">Crear libro</button>
+      </header>
+      <p id="cuantas" role="status"></p>
+      <ol id="fotos"></ol>
+    </form>
 
     <div id="lectura" hidden>
       <header>
-        <button id="otro" type="button">Abrir otro PDF</button>
+        <button id="volver" type="button">Biblioteca</button>
         <h1 id="nombre"></h1>
         <p id="avance" role="status"></p>
         <progress id="barra" aria-label="Páginas leídas"></progress>
-        <button id="detener" type="button">Detener</button>
+        <button id="pausa" type="button"></button>
+        <button id="agregar-paginas" type="button">Agregar páginas</button>
+        <button id="exportar" class="principal" type="button">Exportar</button>
       </header>
-      <section aria-labelledby="titulo-texto">
-        <h2 id="titulo-texto">Texto</h2>
+
+      <section id="lado-texto" aria-label="Texto">
+        <div class="herramientas" role="toolbar" aria-label="Revisión">
+          <span id="cuenta" role="status"></span>
+          <button id="anterior" type="button">Duda anterior</button>
+          <button id="siguiente" type="button">Siguiente duda</button>
+          <span class="separador"></span>
+          <button id="deshacer" type="button" disabled>Deshacer</button>
+          <button id="rehacer" type="button" disabled>Rehacer</button>
+          <button id="abrir-busqueda" type="button" aria-expanded="false">Buscar</button>
+        </div>
         <article id="texto" lang="es"></article>
+        <form id="mesa" aria-label="Corregir la palabra elegida" hidden>
+          <div class="fila">
+            <div id="recortes"></div>
+            <p id="motivo"></p>
+            <button id="cerrar-mesa" type="button">Cerrar</button>
+          </div>
+          <div class="fila">
+            <input id="palabra" aria-label="Texto correcto" lang="es" />
+            <div id="sugerencias" class="fila"></div>
+          </div>
+          <div class="fila">
+            <button id="guardar" class="principal" type="submit">Guardar y seguir</button>
+            <button id="en-todas" type="button"></button>
+            <button id="signos" type="button"></button>
+            <button id="vocabulario" type="button">Agregar al diccionario</button>
+            <button id="parrafo" type="button"></button>
+            <button id="quitar" type="button">Quitar</button>
+          </div>
+          <label id="campo-tipo" class="opcion">
+            Este párrafo es
+            <select id="tipo">
+              <option value="texto">Texto</option>
+              <option value="titulo">Título de capítulo</option>
+              <option value="subtitulo">Subtítulo</option>
+              <option value="nota">Nota al pie</option>
+              <option value="pie_de_foto">Pie de foto</option>
+            </select>
+          </label>
+        </form>
       </section>
-      <section aria-labelledby="titulo-paginas">
-        <h2 id="titulo-paginas">Páginas del PDF</h2>
+
+      <section id="lado-paginas" aria-label="Páginas del libro">
         <div id="paginas"></div>
       </section>
+
+      <section id="busqueda" aria-label="Buscar y reemplazar" hidden>
+        <form id="consulta">
+          <label>Buscar <input id="buscar" /></label>
+          <label>Cambiar por <input id="reemplazar" /></label>
+          <div class="fila">
+            <label class="opcion">
+              <input id="palabra-completa" type="checkbox" /> Solo palabras completas
+            </label>
+            <label class="opcion">
+              <input id="mayusculas" type="checkbox" /> Distinguir mayúsculas
+            </label>
+          </div>
+          <div class="fila">
+            <button id="aplicar" class="principal" type="submit" disabled>Cambiar</button>
+            <button id="cerrar-busqueda" type="button">Cerrar</button>
+          </div>
+          <p id="encontradas" role="status"></p>
+        </form>
+        <ul id="resultados"></ul>
+      </section>
     </div>
+
+    <dialog id="ficha" aria-labelledby="ficha-titulo">
+      <form method="dialog">
+        <h2 id="ficha-titulo">Datos del libro</h2>
+        <label>Título <input id="ficha-nombre" required /></label>
+        <label>Autor <input id="ficha-autor" /></label>
+        <div class="fila">
+          <button class="principal" value="guardar">Guardar</button>
+          <button value="cancelar" formnovalidate>Cancelar</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="acerca" aria-labelledby="acerca-titulo">
+      <form method="dialog">
+        <h2 id="acerca-titulo">Tyto <span id="version"></span></h2>
+        <p>Convierte fotos de libros en texto limpio, sin sacarlas de tu computadora.</p>
+        <p>
+          Es software libre con licencia GPL-3.0: puedes usarlo, copiarlo y cambiarlo. Se entrega sin
+          ninguna garantía.
+        </p>
+        <details id="detalles-licencias">
+          <summary>Licencias de Tyto y de lo que incluye</summary>
+          <pre id="licencias" tabindex="0"></pre>
+        </details>
+        <div class="fila">
+          <button class="principal" autofocus>Cerrar</button>
+          <button id="ver-codigo" type="button">Ver el código</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="exportacion" aria-labelledby="exportacion-titulo">
+      <form>
+        <h2 id="exportacion-titulo">Exportar el libro</h2>
+        <label>Título <input id="exportar-nombre" required /></label>
+        <label>Autor <input id="exportar-autor" /></label>
+        <fieldset>
+          <legend>Formato</legend>
+          <label class="opcion">
+            <input type="radio" name="formato" value="epub" checked /> EPUB, para el teléfono o un lector
+          </label>
+          <label class="opcion">
+            <input type="radio" name="formato" value="pdf" /> PDF, para imprimir o la computadora
+          </label>
+        </fieldset>
+        <fieldset>
+          <legend>Portada</legend>
+          <label class="opcion">
+            <input type="radio" name="portada" value="foto" /> La foto de la primera página
+          </label>
+          <label class="opcion">
+            <input type="radio" name="portada" value="letras" /> Una con el título y el autor
+          </label>
+        </fieldset>
+        <details>
+          <summary id="cuantos-capitulos"></summary>
+          <ol id="capitulos"></ol>
+        </details>
+        <ul id="avisos"></ul>
+        <div id="exportado" class="fila">
+          <p id="resultado" role="status"></p>
+          <button id="mostrar-archivo" type="button">Mostrar en la carpeta</button>
+        </div>
+        <div class="fila">
+          <button id="guardar-libro" class="principal" type="submit">Exportar</button>
+          <button id="revisar-dudas" type="button">Revisar las dudas</button>
+          <button id="cerrar-exportacion" type="button">Cerrar</button>
+        </div>
+      </form>
+    </dialog>
   </body>
 </html>

@@ -4,10 +4,12 @@
 //! mismo modelo, pero se decodifica su salida cruda para saber qué letra es dudosa.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use anyhow::{Context, Result, bail};
-use image::{DynamicImage, ImageDecoder, ImageReader, RgbImage};
+use image::RgbImage;
 use ndarray::Axis;
+use oar_ocr::core::inference::set_ort_environment;
 use oar_ocr::models::detection::db::DbGeometry;
 use oar_ocr::models::recognition::{CRNNModel, CRNNModelBuilder};
 use oar_ocr::predictors::{
@@ -15,9 +17,12 @@ use oar_ocr::predictors::{
 };
 use oar_ocr::processors::{BoundingBox, LimitType, Point};
 use oar_ocr::utils::get_rotate_crop_image;
+use ort::logging::LogLevel;
 use serde::{Deserialize, Serialize};
 
 const RENGLONES_POR_LOTE: usize = 8;
+/// Una segunda opción menos probable que esto no ayuda a corregir.
+const PROBABILIDAD_MINIMA: f32 = 0.01;
 /// Mínimo de renglones a cada lado para creer que la foto trae dos páginas.
 const RENGLONES_POR_PAGINA: usize = 5;
 
@@ -68,6 +73,22 @@ impl Default for Ajustes {
     }
 }
 
+/// Va antes de cargar cualquier modelo.
+///
+/// `ort` pide de fábrica que ONNX Runtime le cuente a Microsoft cómo se usa. La versión que descarga
+/// no trae con qué enviarlo, pero aquí se apaga de todos modos: Tyto no manda nada a nadie.
+pub(crate) fn preparar_motor() -> Result<()> {
+    static LISTO: Mutex<bool> = Mutex::new(false);
+    let mut listo = LISTO.lock().unwrap_or_else(PoisonError::into_inner);
+    if !*listo {
+        let entorno = ort::init().with_telemetry(false).build()?;
+        entorno.set_log_level(LogLevel::Error);
+        set_ort_environment(entorno)?;
+        *listo = true;
+    }
+    Ok(())
+}
+
 /// Una letra leída, con lo seguro que está el modelo de ella.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Letra {
@@ -75,8 +96,8 @@ pub struct Letra {
     pub confianza: f32,
     /// Segunda opción del modelo para el mismo lugar.
     pub alternativa: Option<(char, f32)>,
-    /// Probabilidad más alta de una letra que el modelo decidió no escribir justo antes de esta.
-    pub omitida_antes: f32,
+    /// La letra que el modelo estuvo más cerca de escribir justo antes de esta, y no escribió.
+    pub omitida_antes: Option<(char, f32)>,
     /// Posición horizontal en el renglón, de 0 a 1.
     pub desde: f32,
     pub hasta: f32,
@@ -86,7 +107,7 @@ pub struct Letra {
 pub struct Palabra {
     pub letras: Vec<Letra>,
     /// Igual que `omitida_antes`, pero después de la última letra.
-    pub omitida_al_final: f32,
+    pub omitida_al_final: Option<(char, f32)>,
     /// Lugar en la imagen.
     pub caja: Caja,
 }
@@ -105,7 +126,10 @@ impl Palabra {
         self.letras
             .iter()
             .map(|l| l.omitida_antes)
-            .fold(self.omitida_al_final, f32::max)
+            .chain([self.omitida_al_final])
+            .flatten()
+            .map(|(_, p)| p)
+            .fold(0.0, f32::max)
     }
 }
 
@@ -188,6 +212,7 @@ pub struct Lector {
 
 impl Lector {
     pub fn nuevo(modelos: &Path, ajustes: Ajustes) -> Result<Self> {
+        preparar_motor()?;
         let modelo = ajustes.modelo;
         let archivo = |nombre: String| -> Result<PathBuf> {
             let ruta = modelos.join(&nombre);
@@ -388,7 +413,7 @@ pub fn decodificar(
     pasos: usize,
     alfabeto: &[char],
     ocupado: f32,
-) -> (Vec<Letra>, f32) {
+) -> (Vec<Letra>, Option<(char, f32)>) {
     let mut letras: Vec<Letra> = Vec::new();
     let mut anterior = 0;
     // Mejor letra vista en los blancos desde la última letra escrita.
@@ -398,13 +423,11 @@ pub fn decodificar(
 
     let cerrar = |hueco: &mut Vec<(usize, f32)>, antes: usize, despues: usize| {
         // La orilla de una letra vecina no es una letra omitida.
-        let mayor = hueco
-            .iter()
-            .filter(|(i, _)| *i != antes && *i != despues)
-            .map(|(_, p)| *p)
-            .fold(0.0, f32::max);
-        hueco.clear();
-        mayor
+        hueco
+            .drain(..)
+            .filter(|(i, p)| *i != antes && *i != despues && *p >= PROBABILIDAD_MINIMA)
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, p)| (alfabeto[i], p))
     };
 
     for (t, fila) in probabilidades.chunks_exact(alfabeto.len()).enumerate() {
@@ -460,10 +483,14 @@ fn alternativa(fila: &[f32], elegida: usize, alfabeto: &[char]) -> Option<(char,
                 if p > mejor.1 { (i, p) } else { mejor }
             },
         );
-    (p >= 0.01).then(|| (alfabeto[i], p))
+    (p >= PROBABILIDAD_MINIMA).then(|| (alfabeto[i], p))
 }
 
-fn separar_palabras(letras: Vec<Letra>, al_final: f32, esquinas: &[(f32, f32); 4]) -> Vec<Palabra> {
+fn separar_palabras(
+    letras: Vec<Letra>,
+    al_final: Option<(char, f32)>,
+    esquinas: &[(f32, f32); 4],
+) -> Vec<Palabra> {
     let mut palabras = Vec::new();
     let mut actual: Vec<Letra> = Vec::new();
     let mut cerrar = |letras: Vec<Letra>, omitida_al_final| {
@@ -619,26 +646,18 @@ pub fn ordenar(mut trozos: Vec<Renglon>) -> Vec<Renglon> {
         .collect()
 }
 
-/// Abre la foto y la gira según la marca que deja el celular.
-pub fn abrir_foto(ruta: &Path) -> Result<RgbImage> {
-    let mut lector = ImageReader::open(ruta)
-        .with_context(|| format!("no pude abrir {}", ruta.display()))?
-        .with_guessed_format()?;
-    lector.no_limits();
-    let mut decodificador = lector
-        .into_decoder()
-        .with_context(|| format!("formato no soportado: {}", ruta.display()))?;
-    let giro = decodificador.orientation()?;
-    let mut imagen = DynamicImage::from_decoder(decodificador)?;
-    imagen.apply_orientation(giro);
-    Ok(imagen.into_rgb8())
-}
-
 #[cfg(test)]
 pub(crate) mod pruebas {
     use super::*;
 
     const ABC: [char; 4] = ['\0', 'a', 'b', ' '];
+
+    #[test]
+    fn el_motor_se_prepara_una_sola_vez() {
+        preparar_motor().unwrap();
+        // Si lo volviera a crear, fallaría: solo puede haber uno.
+        preparar_motor().unwrap();
+    }
 
     #[test]
     fn repetidas_seguidas_son_una_letra_y_con_blanco_son_dos() {
@@ -667,8 +686,8 @@ pub(crate) mod pruebas {
         ];
         let (letras, final_) = decodificar(&p, 3, &ABC, 1.0);
         assert_eq!(letras.len(), 2);
-        assert_eq!(letras[1].omitida_antes, 0.4);
-        assert_eq!(final_, 0.0);
+        assert_eq!(letras[1].omitida_antes, Some(('b', 0.4)));
+        assert_eq!(final_, None);
     }
 
     #[test]
@@ -680,7 +699,7 @@ pub(crate) mod pruebas {
             0.0, 0.0, 1.0, 0.0,
         ];
         let (letras, _) = decodificar(&p, 3, &ABC, 1.0);
-        assert_eq!(letras[1].omitida_antes, 0.0);
+        assert_eq!(letras[1].omitida_antes, None);
     }
 
     #[test]
@@ -722,14 +741,14 @@ pub(crate) mod pruebas {
                 c,
                 confianza: 1.0,
                 alternativa: None,
-                omitida_antes: 0.0,
+                omitida_antes: None,
                 desde: i as f32 / total,
                 hasta: (i + 1) as f32 / total,
             })
             .collect();
         Renglon {
             esquinas,
-            palabras: separar_palabras(letras, 0.0, &esquinas),
+            palabras: separar_palabras(letras, None, &esquinas),
         }
     }
 

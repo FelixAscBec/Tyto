@@ -2,6 +2,9 @@ name: Revisión
 
 on:
   push:
+    branches: ["**"]
+    # Una etiqueta como v0.1.0 deja además un borrador de la versión, listo para publicar.
+    tags: ["v*"]
     paths-ignore: ["**.md"]
   workflow_dispatch:
 
@@ -35,6 +38,7 @@ jobs:
             recursos/modelos
             recursos/diccionario
           key: nucleo-${{ matrix.sistema }}-${{ hashFiles('Cargo.lock', 'recursos/descargar.sh') }}
+          restore-keys: nucleo-${{ matrix.sistema }}-
       - name: Instalar Rust
         run: |
           rustup toolchain install stable --profile minimal --component clippy,rustfmt
@@ -48,11 +52,27 @@ jobs:
           cargo test --release
       - name: Leer las páginas de muestra
         run: cargo run --release -p tyto-fase0 -- humo
+      - name: Exportar el libro de muestra
+        run: cargo run --release -p tyto-fase0 -- exportar --salida target/muestra
+      - name: Validar el EPUB
+        if: matrix.sistema == 'ubuntu-latest'
+        run: |
+          curl -sSfL -o epubcheck.zip https://github.com/w3c/epubcheck/releases/download/v5.4.0/epubcheck-5.4.0.zip
+          echo "33350c61038e71dfb3d45a76aed04bf5481e6d5500cb780f6e98db8bbd15a28c  epubcheck.zip" | sha256sum -c
+          unzip -q epubcheck.zip
+          java -jar epubcheck-5.4.0/epubcheck.jar --failonwarnings target/muestra.epub
+      - uses: actions/upload-artifact@v7
+        if: matrix.sistema == 'ubuntu-latest'
+        with:
+          name: libro-de-muestra
+          path: |
+            target/muestra.epub
+            target/muestra.pdf
 
   app:
-    name: App en ${{ matrix.sistema }}
+    name: Instalador en ${{ matrix.sistema }}
     runs-on: ${{ matrix.sistema }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -66,14 +86,16 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - uses: actions/cache@v6
+      - uses: actions/cache/restore@v6
+        id: cache
         with:
           path: |
             ~/.cargo/registry
             target
             recursos/modelos
             recursos/diccionario
-          key: app-${{ matrix.sistema }}-${{ hashFiles('Cargo.lock', 'recursos/descargar.sh') }}
+          key: instalador-${{ matrix.sistema }}-${{ hashFiles('Cargo.lock', 'recursos/descargar.sh') }}
+          restore-keys: instalador-${{ matrix.sistema }}-
       - name: Instalar Rust
         run: |
           rustup toolchain install stable --profile minimal --component clippy
@@ -82,11 +104,186 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libxdo-dev libssl-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libxdo-dev libssl-dev \
+            patchelf xdg-utils webkit2gtk-driver xvfb dbus
       - name: Bajar los modelos
         run: recursos/descargar.sh
-      - name: Construir la app
+      - name: Construir el instalador
         run: |
           npm ci
-          npx tauri build --debug --no-bundle
-          cargo clippy -p tyto -- -D warnings
+          npx tauri build --ci
+          mv target/release/bundle instaladores
+      # Se guarda aquí, y no al final, para no repetir media hora de construcción si algo falla después.
+      - uses: actions/cache/save@v6
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+            recursos/modelos
+            recursos/diccionario
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: instalador-${{ matrix.sistema }}
+          path: |
+            instaladores/dmg/*.dmg
+            instaladores/nsis/*.exe
+            instaladores/deb/*.deb
+            instaladores/rpm/*.rpm
+            instaladores/appimage/*.AppImage
+          compression-level: 0
+          retention-days: 7
+      - name: Revisar que no incluya telemetría
+        run: |
+          # ONNX Runtime puede traer con qué avisar a Microsoft de su uso. El de `ort` no lo trae.
+          if grep -aq "events.data.microsoft.com" target/release/tyto*; then exit 1; fi
+      - name: Revisar el código
+        run: cargo clippy --release -p tyto -- -D warnings
+      - name: Revisar que las licencias estén al día
+        if: runner.os == 'Linux'
+        run: |
+          npm run licencias
+          git diff --stat --exit-code recursos/licencias
+
+      - name: Instalar y probar sin internet
+        if: runner.os == 'Linux'
+        run: |
+          echo "Pide glibc $(objdump -T target/release/tyto | grep -oP 'GLIBC_\K[0-9.]+' | sort -uV | tail -1)"
+          sudo apt-get install -y ./instaladores/deb/*.deb
+          chmod +x instaladores/appimage/*.AppImage
+          cat > sin-red.sh <<'FIN'
+          ip link set lo up
+          if curl -sS -m 5 https://github.com -o /dev/null; then echo "Hay internet"; exit 1; fi
+          for app in /usr/bin/tyto instaladores/appimage/*.AppImage; do
+            echo "== $app"
+            runuser -u "$QUIEN" -- env PATH="$PATH" XDG_DATA_HOME="$(runuser -u "$QUIEN" -- mktemp -d)" \
+              dbus-run-session -- xvfb-run -a -s "-screen 0 1280x820x24" \
+              node pruebas/instalada.mjs "$app" "capturas/$(basename "$app")" || exit 1
+          done
+          FIN
+          sudo env PATH="$PATH" QUIEN="$USER" unshare --net bash sin-red.sh
+
+      - name: Instalar y probar sin internet
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Start-Process (Get-Item instaladores\nsis\*.exe) -ArgumentList /S -Wait
+          $tyto = "$env:LOCALAPPDATA\Tyto\tyto.exe"
+          $web = Get-Item "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe"
+          foreach ($programa in @($tyto) + $web.FullName) {
+            New-NetFirewallRule -DisplayName "Sin red" -Direction Outbound -Action Block -Program $programa | Out-Null
+          }
+          # Para que la prueba pueda manejar la ventana.
+          $politica = "HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
+          New-Item $politica -Force | Out-Null
+          Set-ItemProperty $politica tyto.exe "--remote-debugging-port=9333 --remote-allow-origins=*"
+          node pruebas\instalada.mjs $tyto capturas\windows
+          exit $LASTEXITCODE
+
+      # La máquina de GitHub ya tiene las de Visual C++, así que la prueba anterior no lo notaría.
+      - name: Revisar que incluya las bibliotecas que Windows no trae
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dumpbin = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest `
+            -find "VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          $carpeta = "$env:LOCALAPPDATA\Tyto"
+          Get-ChildItem $carpeta | Format-Table Name, Length
+          $pide = & $dumpbin /nologo /dependents "$carpeta\tyto.exe" (Get-Item "$carpeta\*.dll") |
+            Where-Object { $_ -match '^\s+(msvcp|vcruntime|concrt)\S+\.dll$' } | ForEach-Object { $_.Trim() } | Sort-Object -Unique
+          $faltan = $pide | Where-Object { -not (Test-Path "$carpeta\$_") }
+          "Pide: $pide"
+          if ($faltan) { throw "Faltan en el instalador: $faltan" }
+
+      # Aquí no se puede manejar la ventana: solo se comprueba que se instala y abre.
+      - name: Instalar y abrir
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach -nobrowse -mountpoint /tmp/tyto instaladores/dmg/*.dmg
+          cp -R /tmp/tyto/Tyto.app /Applications/
+          codesign --verify --deep --strict /Applications/Tyto.app
+          otool -L /Applications/Tyto.app/Contents/MacOS/tyto
+          /Applications/Tyto.app/Contents/MacOS/tyto & app=$!
+          sleep 15
+          kill $app
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: capturas-${{ matrix.sistema }}
+          path: capturas
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # La máquina que construye ya tiene de todo. Estas empiezan casi vacías, como una recién instalada.
+  linux:
+    name: Probar en ${{ matrix.imagen }}
+    needs: app
+    # Aunque falle otro sistema.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    container: ${{ matrix.imagen }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        imagen: ["debian:13", "ubuntu:26.04", "fedora:latest"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: instalador-ubuntu-24.04
+          path: instalador
+      - name: Instalar
+        run: |
+          if command -v dnf; then
+            dnf install -y instalador/rpm/*.rpm
+          else
+            apt-get update
+            apt-get install -y ./instalador/deb/*.deb
+          fi
+          ldd /usr/bin/tyto
+          if ldd /usr/bin/tyto | grep "not found"; then exit 1; fi
+      - name: Probar
+        run: |
+          if command -v dnf; then
+            dnf install -y nodejs xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon /usr/bin/WebKitWebDriver
+          else
+            apt-get install -y nodejs xvfb xauth dbus
+            apt-get install -y webkit2gtk-driver || apt-get install -y webkitgtk-webdriver
+          fi
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1280x820x24" \
+            node pruebas/instalada.mjs /usr/bin/tyto capturas
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: capturas-${{ strategy.job-index }}
+          path: capturas
+          if-no-files-found: ignore
+          retention-days: 7
+
+  borrador:
+    name: Preparar el borrador de la versión
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [nucleo, app, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: instalador-*
+          merge-multiple: true
+          path: instaladores
+      - name: Crear el borrador
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          [[ $GITHUB_REF_NAME == "v$version" ]] || { echo "La etiqueta no coincide con la versión $version"; exit 1; }
+          mkdir juntos && find instaladores -type f -exec mv {} juntos \;
+          cd juntos && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --draft --title "Tyto $version" \
+            --notes-file ../.github/version.md ./*

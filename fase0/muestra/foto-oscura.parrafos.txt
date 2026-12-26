@@ -1,4 +1,4 @@
-[subtitulo] 2. DE LOS VIENTOS Y SUS NOMBRES
+[titulo] 2. DE LOS VIENTOS Y SUS NOMBRES
 [texto] Los pescadores de aquella costa distinguían nueve vientos, y a cada uno le atribuían un carácter. El más temido era el Cárdeno, que soplaba del noroeste entre noviembre y febrero; el más querido, la Brisuela, que traía sardinas y buen humor.1
 [texto] Según el padrón de 1884, había en el pueblo 312 vecinos, 47 barcas y una sola brújula, propiedad del cura. Nadie la usaba. «Para saber dónde está el norte —decía Águeda Peñalver— basta con ver hacia dónde no quiere ir el burro». El método, según parece, jamás falló.
 [texto] Conviene distinguir tres clases de viento:

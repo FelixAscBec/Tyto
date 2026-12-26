@@ -50,13 +50,18 @@ cruda del modelo para tener la de cada letra, su segunda opción y las letras qu
 
 **Recursos.** Unos 2.1 s por página y un pico de 2.9 GB de memoria con imágenes de 2,800 píxeles de alto.
 
+**Sistemas.** Las dos páginas de muestra dan el mismo resultado, 0.09 % de error, en Windows x64,
+macOS con Apple Silicon, Ubuntu 24.04 y Ubuntu 26.04. Se revisa en cada cambio con
+`.github/workflows/fase0.yml`. En Ubuntu 22.04 no compila: el ONNX Runtime que descarga `ort`
+pide glibc 2.38. Para soportarlo habría que incluir la biblioteca oficial de Microsoft y cargarla
+con la opción `load-dynamic` de `ort`, sin probar.
+
 ## Qué falta comprobar
 
 - El error real en escaneos: dos de los tres PDF de prueba no tienen una transcripción correcta con
   qué comparar. Sus cifras dicen cuántas palabras se leyeron, no cuántas están bien.
 - Fotos de celular verdaderas. Las curvas, oscuras y borrosas de la tabla son simuladas.
 - Páginas con varias columnas o con mucho texto dentro de imágenes. Se dejaron fuera 5 páginas así.
-- Linux y Windows. La revisión automática está en `.github/workflows/fase0.yml`.
 - Mac con procesador Intel: `ort` no publica una versión ya compilada para esa plataforma.
 
 ## Cómo usarla

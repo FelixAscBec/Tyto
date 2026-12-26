@@ -1,0 +1,47 @@
+name: Fase 0
+
+on:
+  push:
+    paths: [fase0/**, .github/workflows/fase0.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ocr:
+    name: OCR en ${{ matrix.sistema }}
+    runs-on: ${{ matrix.sistema }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        # 22.04 es la base más antigua que se quiere soportar en Linux.
+        sistema: [ubuntu-22.04, ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+        working-directory: fase0
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            fase0/target
+            fase0/modelos
+            fase0/diccionario
+          key: fase0-${{ matrix.sistema }}-${{ hashFiles('fase0/Cargo.lock', 'fase0/descargar.sh') }}
+      - name: Instalar Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+      - name: Bajar los modelos
+        run: ./descargar.sh
+      - name: Revisar el código
+        run: |
+          cargo fmt --check
+          cargo clippy --release --all-targets -- -D warnings
+          cargo test --release
+      - name: Leer la página de muestra
+        run: cargo run --release -- humo

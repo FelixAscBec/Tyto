@@ -42,9 +42,12 @@ let esperas: { version: number; listo: () => void }[] = [];
 /** Las correcciones van de una en una, en el orden en que se pidieron. */
 let turno: Promise<unknown> = Promise.resolve();
 const alCambiar: (() => void)[] = [];
+const alSenalar: ((id: number) => void)[] = [];
 
 export const versionActual = () => version;
 export const cuandoCambieElTexto = (hacer: () => void) => alCambiar.push(hacer);
+/** Llama a `hacer` con la palabra en la que se empieza a trabajar. */
+export const cuandoSeSenale = (hacer: (id: number) => void) => alSenalar.push(hacer);
 
 export function empezar() {
   clearTimeout(recuerdo);
@@ -120,7 +123,7 @@ export async function elegir(id: number) {
   if (!palabra) return;
   elegida = id;
   detalle = null;
-  recordar(id);
+  estarEn(id);
   texto.resaltar(id);
   paginas.marcar(palabra.lugares);
   recortes.replaceChildren(
@@ -152,6 +155,12 @@ export async function elegir(id: number) {
   ponerOpciones(palabra);
 }
 
+/** Avisa en qué palabra se está trabajando, y la recuerda. */
+export function estarEn(id: number) {
+  recordar(id);
+  for (const hacer of alSenalar) hacer(id);
+}
+
 /** Recuerda el lugar para volver a él al abrir el libro otra vez. */
 export function recordar(id: number) {
   clearTimeout(recuerdo);
@@ -168,6 +177,7 @@ export function senalar(id: number) {
   cerrar();
   texto.resaltar(id);
   paginas.marcar(palabra.lugares);
+  for (const hacer of alSenalar) hacer(id);
 }
 
 export function cerrar() {

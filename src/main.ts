@@ -8,11 +8,11 @@ import * as configuracion from "./configuracion";
 import * as editor from "./editor";
 import * as exportacion from "./exportacion";
 import { buscar, crear } from "./dom";
+import * as lado from "./lado";
 import * as orden from "./orden";
 import * as paginas from "./paginas";
 import * as revision from "./revision";
 import type { Aviso, Ficha } from "./tipos";
-import * as vista from "./vista";
 
 // La computadora no debe «corregir» lo que se escribe: aquí las erratas se respetan.
 for (const campo of document.querySelectorAll("input")) {
@@ -29,7 +29,6 @@ const avance = buscar("avance");
 const barra = buscar<HTMLProgressElement>("barra");
 const pausa = buscar<HTMLButtonElement>("pausa");
 const agregarPaginas = buscar<HTMLButtonElement>("agregar-paginas");
-const verVista = buscar<HTMLButtonElement>("ver-vista");
 const exportar = buscar<HTMLButtonElement>("exportar");
 
 /** El libro cargado en la ventana. Sigue cargado, y leyéndose, al volver a la biblioteca. */
@@ -56,6 +55,8 @@ async function abrirLibro(id: number) {
   nombre.textContent = biblioteca.titulo(id);
   if (id === abierto) {
     mostrar("lectura");
+    // El título o el autor pudieron cambiarse en la biblioteca.
+    lado.cambio();
     return;
   }
   await editor.editar(false);
@@ -63,10 +64,10 @@ async function abrirLibro(id: number) {
   const este = ++turno;
   biblioteca.nadieLee();
   revision.empezar();
+  lado.empezar();
   busqueda.cerrar();
   avance.textContent = "Abriendo el libro…";
-  barra.hidden = pausa.hidden = agregarPaginas.hidden = true;
-  verVista.hidden = exportar.hidden = true;
+  barra.hidden = pausa.hidden = agregarPaginas.hidden = exportar.hidden = true;
   mostrar("lectura");
 
   const avisos = new Channel<Aviso>();
@@ -88,7 +89,7 @@ function atender(aviso: Aviso) {
       paginas.agregarFallo(aviso.pagina, aviso.mensaje);
       break;
     case "retomado":
-      agregarPaginas.hidden = verVista.hidden = exportar.hidden = false;
+      agregarPaginas.hidden = exportar.hidden = false;
       ponerAvance(aviso.ficha, false);
       void retomar(aviso.lugar);
       break;
@@ -126,7 +127,8 @@ async function retomar(lugar: number | null) {
 function ponerAvance(nueva: Ficha, sigue: boolean) {
   leyendo = sigue;
   ficha = nueva;
-  verVista.disabled = exportar.disabled = ficha.leidas === ficha.fallidas;
+  exportar.disabled = ficha.leidas === ficha.fallidas;
+  lado.permitir(!exportar.disabled);
   const falta = ficha.leidas < ficha.paginas;
   nombre.textContent = ficha.titulo;
   avance.title = "";
@@ -212,16 +214,15 @@ async function exportarLibro() {
   const datos = await exportacion.abrir(ficha);
   // El título y el autor se pudieron cambiar ahí.
   if (ficha) ponerAvance({ ...ficha, ...datos }, leyendo);
+  // Y también el diseño.
+  lado.cambio();
   await biblioteca.actualizar();
 }
 
 exportar.addEventListener("click", () => void exportarLibro());
-verVista.addEventListener("click", async () => {
-  await editor.guardar();
-  const pedido = { ajustes: null, titulo: null, autor: null, lugar: editor.lugar() };
-  if (!(await vista.abrir(pedido))) return;
+lado.cuandoSeExporte(() => {
   exportacion.ponerFormato("pdf");
-  await exportarLibro();
+  void exportarLibro();
 });
 
 biblioteca.empezar(
@@ -232,7 +233,10 @@ biblioteca.empezar(
     turno++;
   },
 );
-configuracion.cuandoCambie(({ formato }) => exportacion.ponerFormato(formato));
+configuracion.cuandoCambie(({ formato }) => {
+  exportacion.ponerFormato(formato);
+  lado.cambio();
+});
 void configuracion
   .cargar()
   .catch((error) => biblioteca.decir(String(error)))

@@ -16,14 +16,14 @@ use tyto_nucleo::biblioteca::{Ficha, IdLibro};
 use tyto_nucleo::busqueda::Consulta;
 use tyto_nucleo::configuracion::{Apariencia, Configuracion, FormatoDeLibro};
 use tyto_nucleo::formato::AjustesDeExportar;
-use tyto_nucleo::impresion::VistaPrevia;
+use tyto_nucleo::impresion::{LugarImpreso, VistaPrevia};
 use tyto_nucleo::original::{abrir_foto, es_foto, es_pdf, ordenar_por_nombre};
 use tyto_nucleo::parrafos::IdPalabra;
 use tyto_nucleo::revision::{Accion, Detalle};
 use tyto_nucleo::{epub, impresion};
 
 use crate::abierto::{Aviso, LibroAbierto, Resultados, Resumen};
-use crate::estado::{Estado, abrir, cargar_modelos};
+use crate::estado::{Donde, Estado, abrir, cargar_modelos};
 use crate::fotos;
 
 /// Lo que ve la ventana si algo falla: el mensaje con sus causas.
@@ -407,7 +407,7 @@ pub struct PedidoDeVista {
     ajustes: Option<AjustesDeExportar>,
     titulo: Option<String>,
     autor: Option<String>,
-    /// La palabra en la que se está trabajando, para empezar en su página.
+    /// La palabra en la que se está trabajando, para mostrar dónde quedó.
     lugar: Option<IdPalabra>,
 }
 
@@ -419,18 +419,18 @@ pub struct VistaCompuesta {
     /// De cada página, en milímetros.
     ancho: f32,
     alto: f32,
-    /// Por cuál empezar, contando desde 1.
-    pagina: usize,
+    lugar: LugarImpreso,
 }
 
 /// Compone el PDF sin guardarlo. No devuelve nada si se cerró mientras tanto.
 #[tauri::command(async)]
 pub fn componer_vista(
     estado: State<'_, Estado>,
+    donde: Donde,
     pedido: PedidoDeVista,
 ) -> Respuesta<Option<VistaCompuesta>> {
     let componer = || {
-        let turno = estado.otra_vista();
+        let turno = estado.pedir_vista(donde);
         // Componer tarda: el libro queda libre mientras tanto para seguir leyendo.
         let (mut edicion, cerca) = estado.con_el_libro(|libro| {
             let cerca = pedido.lugar.map(|lugar| libro.cerca_de(lugar));
@@ -449,14 +449,31 @@ pub fn componer_vista(
             paginas: vista.paginas(),
             ancho,
             alto,
-            pagina: cerca
-                .iter()
-                .find_map(|id| vista.pagina_de(*id))
-                .unwrap_or(1),
+            lugar: el_primero(&vista, &cerca),
         };
-        Ok(estado.poner_vista(turno, vista).then_some(compuesta))
+        let se_quedo = estado.poner_vista(donde, turno, vista);
+        Ok(se_quedo.then_some(compuesta))
     };
     componer().map_err(explicar)
+}
+
+fn el_primero(vista: &VistaPrevia, parrafos: &[IdPalabra]) -> LugarImpreso {
+    let mut lugares = parrafos.iter().filter_map(|id| vista.lugar_de(*id));
+    lugares.next().unwrap_or(LugarImpreso::PRINCIPIO)
+}
+
+/// Dónde quedó el párrafo de esta palabra.
+#[tauri::command(async)]
+pub fn lugar_en_vista(
+    estado: State<'_, Estado>,
+    turno: u64,
+    palabra: IdPalabra,
+) -> Respuesta<LugarImpreso> {
+    let buscar = || {
+        let cerca = estado.con_el_libro(|libro| Ok(libro.cerca_de(palabra)))?;
+        Ok(el_primero(&*estado.vista(turno)?, &cerca))
+    };
+    buscar().map_err(explicar)
 }
 
 /// Una página de la vista previa, en PNG.
@@ -467,16 +484,13 @@ pub fn pagina_de_vista(
     numero: usize,
     ancho: u32,
 ) -> Respuesta<Response> {
-    let dibujar = || {
-        let vista = estado.vista(turno).context("La vista previa ya se cerró")?;
-        Ok(Response::new(vista.pagina(numero, ancho)?))
-    };
+    let dibujar = || Ok(Response::new(estado.vista(turno)?.pagina(numero, ancho)?));
     dibujar().map_err(explicar)
 }
 
 #[tauri::command(async)]
-pub fn cerrar_vista(estado: State<'_, Estado>) {
-    estado.otra_vista();
+pub fn cerrar_vista(estado: State<'_, Estado>, donde: Donde) {
+    estado.cerrar_vista(donde);
 }
 
 // Configuración

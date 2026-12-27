@@ -56,6 +56,12 @@ export function marcar(lugares: Lugar[]) {
   if (marcas[0]) mostrar(marcas[0], lado);
 }
 
+/** Vuelve a la palabra marcada, si se marcó cuando las páginas no se veían. */
+export function acercarMarca() {
+  const marca = paginas.querySelector(".marca");
+  if (marca) mostrar(marca, lado);
+}
+
 /** Un pedazo ampliado de la foto con la palabra y un poco de lo que la rodea. */
 export function recortar({ hoja: numero, x, y, ancho, alto }: Lugar): HTMLElement | null {
   const hoja = hojas[numero]?.hoja;

@@ -61,6 +61,7 @@ fn main() {
             ordenes::exportar,
             ordenes::mostrar_en_carpeta,
             ordenes::componer_vista,
+            ordenes::lugar_en_vista,
             ordenes::pagina_de_vista,
             ordenes::cerrar_vista,
             ordenes::configuracion,

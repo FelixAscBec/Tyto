@@ -1,10 +1,12 @@
 //! Lo que la app tiene en memoria, compartido entre la ventana y el hilo que lee.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use anyhow::{Context, Result};
+use serde::Deserialize;
 use tauri::{AppHandle, Manager};
 use tyto_nucleo::biblioteca::Biblioteca;
 use tyto_nucleo::dudas::Diccionario;
@@ -22,16 +24,33 @@ pub struct Estado {
     pub turno_de_leer: Mutex<()>,
     /// Aviso para detener la lectura en curso.
     alto: Mutex<Arc<AtomicBool>>,
-    vista: Mutex<Vista>,
+    vistas: Mutex<Vistas>,
 }
 
-/// El PDF que se ve antes de guardarlo. Un libro largo ocupa mucho: solo se guarda el último, y solo
-/// mientras se ve.
+/// Dónde se ve un PDF antes de guardarlo. Puede haber uno en cada lugar al mismo tiempo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Donde {
+    /// Al lado del texto.
+    Lado,
+    /// En una ventana aparte, encima de todo.
+    Ventana,
+}
+
+#[derive(Default)]
+struct Vistas {
+    /// El último turno que se dio.
+    turno: u64,
+    abiertas: HashMap<Donde, Vista>,
+}
+
+/// Un libro largo ocupa mucho: de cada lugar solo se guarda la última, y solo mientras se ve.
 #[derive(Default)]
 struct Vista {
-    /// Aumenta cada vez que se pide otra o se cierra.
-    turno: u64,
-    compuesta: Option<Arc<VistaPrevia>>,
+    /// El turno de la última que se pidió.
+    pedida: u64,
+    /// La que se ve, con su turno. Es la anterior mientras se compone otra.
+    compuesta: Option<(u64, Arc<VistaPrevia>)>,
 }
 
 impl Estado {
@@ -44,7 +63,7 @@ impl Estado {
             diccionario: Mutex::default(),
             turno_de_leer: Mutex::default(),
             alto: Mutex::default(),
-            vista: Mutex::default(),
+            vistas: Mutex::default(),
         })
     }
 
@@ -67,27 +86,38 @@ impl Estado {
         alto.clone()
     }
 
-    /// Olvida la vista previa que hubiera y da el turno de la que sigue.
-    pub fn otra_vista(&self) -> u64 {
-        let mut vista = abrir(&self.vista);
-        vista.compuesta = None;
-        vista.turno += 1;
-        vista.turno
+    /// Da el turno de una vista previa que se va a componer.
+    pub fn pedir_vista(&self, donde: Donde) -> u64 {
+        let mut vistas = abrir(&self.vistas);
+        vistas.turno += 1;
+        let turno = vistas.turno;
+        vistas.abiertas.entry(donde).or_default().pedida = turno;
+        turno
     }
 
     /// Devuelve si se quedó. Mientras se componía, pudo cerrarse o pedirse otra.
-    pub fn poner_vista(&self, turno: u64, compuesta: VistaPrevia) -> bool {
-        let mut vista = abrir(&self.vista);
-        let a_tiempo = vista.turno == turno;
-        if a_tiempo {
-            vista.compuesta = Some(Arc::new(compuesta));
-        }
-        a_tiempo
+    pub fn poner_vista(&self, donde: Donde, turno: u64, compuesta: VistaPrevia) -> bool {
+        let mut vistas = abrir(&self.vistas);
+        let vista = vistas.abiertas.get_mut(&donde);
+        let Some(vista) = vista.filter(|vista| vista.pedida == turno) else {
+            return false;
+        };
+        vista.compuesta = Some((turno, Arc::new(compuesta)));
+        true
     }
 
-    pub fn vista(&self, turno: u64) -> Option<Arc<VistaPrevia>> {
-        let vista = abrir(&self.vista);
-        vista.compuesta.clone().filter(|_| vista.turno == turno)
+    pub fn cerrar_vista(&self, donde: Donde) {
+        abrir(&self.vistas).abiertas.remove(&donde);
+    }
+
+    pub fn vista(&self, turno: u64) -> Result<Arc<VistaPrevia>> {
+        let vistas = abrir(&self.vistas);
+        let mut compuestas = vistas
+            .abiertas
+            .values()
+            .filter_map(|v| v.compuesta.as_ref());
+        let vista = compuestas.find(|(suyo, _)| *suyo == turno);
+        Ok(vista.context("La vista previa ya se cerró")?.1.clone())
     }
 
     pub fn con_el_libro<T>(&self, hacer: impl FnOnce(&mut LibroAbierto) -> Result<T>) -> Result<T> {

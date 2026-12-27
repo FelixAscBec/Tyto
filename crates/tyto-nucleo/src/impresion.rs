@@ -81,8 +81,24 @@ fn dibujar(pagina: &Page, pixeles_por_punto: f64) -> Result<RgbImage> {
 /// El PDF ya compuesto, para verlo página por página antes de guardarlo.
 pub struct VistaPrevia {
     documento: PagedDocument,
-    /// En qué página empieza cada párrafo, contando desde 1.
-    lugares: HashMap<IdPalabra, usize>,
+    /// Dónde empieza cada párrafo.
+    lugares: HashMap<IdPalabra, LugarImpreso>,
+}
+
+/// Un lugar del PDF.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct LugarImpreso {
+    /// Contando desde 1.
+    pub pagina: usize,
+    /// Qué tan abajo, de 0 a 1.
+    pub altura: f32,
+}
+
+impl LugarImpreso {
+    pub const PRINCIPIO: Self = Self {
+        pagina: 1,
+        altura: 0.0,
+    };
 }
 
 impl VistaPrevia {
@@ -101,7 +117,11 @@ impl VistaPrevia {
                     return None;
                 };
                 let id = IdPalabra::de_numero(numero.try_into().ok()?);
-                Some((id, guia.page(marca.location()?)?.get()))
+                let lugar = guia.position(marca.location()?)?;
+                let pagina = lugar.page.get();
+                let alto = documento.pages().get(pagina - 1)?.frame.height();
+                let altura = (lugar.point.y / alto) as f32;
+                Some((id, LugarImpreso { pagina, altura }))
             })
             .collect();
         Ok(Self { documento, lugares })
@@ -111,9 +131,8 @@ impl VistaPrevia {
         self.documento.pages().len()
     }
 
-    /// En qué página empieza un párrafo, contando desde 1. Una nota o un pie de foto no tienen la
-    /// suya: van con otro.
-    pub fn pagina_de(&self, parrafo: IdPalabra) -> Option<usize> {
+    /// Dónde empieza un párrafo. Una nota o un pie de foto no tienen lugar propio: van con otro.
+    pub fn lugar_de(&self, parrafo: IdPalabra) -> Option<LugarImpreso> {
         self.lugares.get(&parrafo).copied()
     }
 
@@ -480,16 +499,17 @@ mod pruebas {
         let id = IdPalabra::de_numero;
         let mut edicion = libro(AjustesDeExportar::default());
         let antes = VistaPrevia::componer(&edicion).unwrap();
-        assert_eq!(antes.pagina_de(id(1)), Some(2));
-        assert_eq!(antes.pagina_de(id(2)), Some(2));
+        let [uno, dos] = [1, 2].map(|n| antes.lugar_de(id(n)).unwrap());
+        assert_eq!((uno.pagina, dos.pagina), (2, 2));
+        assert!(0.1 < uno.altura && uno.altura < dos.altura && dos.altura < 0.9);
         let Pieza::Parrafo { estilo, .. } = &mut edicion.capitulos[0].piezas[1] else {
             unreachable!()
         };
         estilo.salto = true;
         let despues = VistaPrevia::componer(&edicion).unwrap();
-        assert_eq!(despues.pagina_de(id(1)), Some(2));
-        assert_eq!(despues.pagina_de(id(2)), Some(3));
-        assert_eq!(despues.pagina_de(id(999)), None);
+        assert_eq!(despues.lugar_de(id(1)), Some(uno));
+        assert_eq!(despues.lugar_de(id(2)).unwrap().pagina, 3);
+        assert_eq!(despues.lugar_de(id(999)), None);
     }
 
     #[test]

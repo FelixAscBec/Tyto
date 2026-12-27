@@ -188,7 +188,7 @@ export type PedidoDeVista = {
   ajustes: Ajustes | null;
   titulo: string | null;
   autor: string | null;
-  /** La palabra en la que se está trabajando, para empezar en su página. */
+  /** La palabra en la que se está trabajando, para mostrar dónde quedó. */
   lugar: number | null;
 };
 
@@ -198,9 +198,11 @@ export type VistaCompuesta = {
   /** De cada página, en milímetros. */
   ancho: number;
   alto: number;
-  /** Por cuál empezar, contando desde 1. */
-  pagina: number;
+  lugar: LugarImpreso;
 };
+
+/** Un lugar del PDF: la página, contando desde 1, y qué tan abajo, de 0 a 1. */
+export type LugarImpreso = { pagina: number; altura: number };
 
 export type Consulta = {
   buscar: string;

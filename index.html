@@ -54,7 +54,6 @@
         <progress id="barra" aria-label="Páginas leídas"></progress>
         <button id="pausa" type="button"></button>
         <button id="agregar-paginas" type="button">Agregar páginas</button>
-        <button id="ver-vista" type="button">Vista previa</button>
         <button id="exportar" class="principal" type="button">Exportar</button>
       </header>
 
@@ -172,8 +171,29 @@
         </form>
       </section>
 
-      <section id="lado-paginas" aria-label="Páginas del libro">
-        <div id="paginas"></div>
+      <section id="lado-derecho" aria-label="Páginas del libro">
+        <div class="herramientas" role="toolbar" aria-label="Páginas">
+          <div class="grupo" role="group" aria-label="Qué va al lado del texto">
+            <button id="ver-original" type="button" title="Las páginas que subiste" aria-pressed="true">Original</button>
+            <button id="ver-vista" type="button" title="Las páginas del PDF como van a salir" aria-pressed="false">Vista previa</button>
+          </div>
+          <div id="herramientas-vista" class="fila" hidden>
+            <p data-visor="estado" role="status"></p>
+            <label data-visor="lugar">
+              Página <input data-visor="pagina" type="number" min="1" step="1" /> de <span data-visor="total"></span>
+            </label>
+            <span class="separador"></span>
+            <div class="grupo" role="group" aria-label="Tamaño">
+              <button data-visor="alejar" type="button" title="Alejar" aria-label="Alejar">−</button>
+              <button data-visor="acercar" type="button" title="Acercar" aria-label="Acercar">+</button>
+            </div>
+            <button id="ampliar" type="button" title="Verla en grande, de dos en dos páginas">Ampliar</button>
+          </div>
+        </div>
+        <div id="lado-paginas">
+          <div id="paginas"></div>
+        </div>
+        <div id="lado-vista" class="impresas" data-visor="lista" tabindex="0" aria-label="Páginas del PDF" hidden></div>
       </section>
 
       <section id="busqueda" aria-label="Buscar y reemplazar" hidden>
@@ -419,22 +439,22 @@
     <dialog id="vista" aria-labelledby="vista-titulo">
       <header>
         <h2 id="vista-titulo">Vista previa del PDF</h2>
-        <p id="vista-estado" role="status"></p>
-        <label id="vista-lugar">
-          Página <input id="vista-pagina" type="number" min="1" step="1" /> de <span id="vista-total"></span>
+        <p id="vista-estado" data-visor="estado" role="status"></p>
+        <label data-visor="lugar">
+          Página <input data-visor="pagina" type="number" min="1" step="1" /> de <span data-visor="total"></span>
         </label>
         <div class="grupo" role="group" aria-label="Cuántas páginas se ven juntas">
-          <button id="vista-dos" type="button" aria-pressed="true">Dos páginas</button>
-          <button id="vista-una" type="button" aria-pressed="false">Una página</button>
+          <button data-visor="dos" type="button" aria-pressed="true">Dos páginas</button>
+          <button data-visor="una" type="button" aria-pressed="false">Una página</button>
         </div>
         <div class="grupo" role="group" aria-label="Tamaño">
-          <button id="alejar" type="button" title="Alejar" aria-label="Alejar">−</button>
-          <button id="acercar" type="button" title="Acercar" aria-label="Acercar">+</button>
+          <button data-visor="alejar" type="button" title="Alejar" aria-label="Alejar">−</button>
+          <button data-visor="acercar" type="button" title="Acercar" aria-label="Acercar">+</button>
         </div>
         <button id="vista-exportar" class="principal" type="button">Exportar</button>
         <button id="cerrar-vista" type="button">Cerrar</button>
       </header>
-      <div id="impresas" tabindex="0" aria-label="Páginas del PDF"></div>
+      <div id="impresas" class="impresas" data-visor="lista" tabindex="0" aria-label="Páginas del PDF"></div>
     </dialog>
   </body>
 </html>

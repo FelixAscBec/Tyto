@@ -56,14 +56,18 @@ export async function guardar() {
   }
 }
 
+/** Guarda lo escrito sin quitarle el lugar a quien sigue ahí. */
+function guardarSinSoltar() {
+  clearTimeout(espera);
+  for (const zona of [...texto.zonasAbiertas()]) {
+    // Quien vació un párrafo para escribirlo de nuevo no quiere que desaparezca.
+    if (zona.soltada || texto.textosDe(zona).length > 0) void guardarZona(zona);
+  }
+}
+
 function guardarPronto(pausa = PAUSA) {
   clearTimeout(espera);
-  espera = setTimeout(() => {
-    for (const zona of [...texto.zonasAbiertas()]) {
-      // Quien vació un párrafo para escribirlo de nuevo no quiere que desaparezca.
-      if (zona.soltada || texto.textosDe(zona).length > 0) void guardarZona(zona);
-    }
-  }, pausa);
+  espera = setTimeout(guardarSinSoltar, pausa);
 }
 
 /** Un acento se escribe en dos teclas: a la mitad no se puede tocar nada. */
@@ -221,6 +225,12 @@ function antesDeEscribir(evento: InputEvent) {
       if (evento.data) escribir(evento.data);
     });
   }
+  if (texto.entreParrafos()) {
+    return propio(() => {
+      texto.seleccionar(desde);
+      if (evento.data) escribir(evento.data);
+    });
+  }
   // Lo demás es escribir o borrar dentro de un párrafo, que el navegador hace bien.
   texto.abrirZona(desde.elemento);
 }
@@ -242,6 +252,7 @@ for (const lista of listas) {
     acento = true;
     clearTimeout(espera);
     if (!getSelection()?.isCollapsed) borrar(actual.desde, actual.hasta);
+    else if (texto.entreParrafos()) texto.seleccionar(actual.desde);
     clearTimeout(espera);
     texto.abrirZona(actual.desde.elemento);
   });
@@ -286,6 +297,7 @@ document.addEventListener("selectionchange", () => {
   if (!activo) return;
   const actual = texto.seleccion();
   if (!actual) return;
+  if (getSelection()?.isCollapsed && texto.entreParrafos()) return texto.seleccionar(actual.desde);
   recordada = actual;
   imagen = null;
   texto.resaltar(null);
@@ -308,7 +320,7 @@ function senalarEnLaFoto() {
   if (!palabra || palabra.id === senalada) return;
   senalada = palabra.id;
   paginas.marcar(palabra.lugares);
-  revision.recordar(palabra.id);
+  revision.estarEn(palabra.id);
 }
 
 // Dar formato
@@ -489,7 +501,8 @@ function elegirImagen(id: number | null) {
   imagen = id;
   texto.resaltar(id);
   const lugares = id === null ? undefined : texto.palabra(id)?.lugares;
-  if (lugares) {
+  if (id !== null && lugares) {
+    revision.estarEn(id);
     getSelection()?.removeAllRanges();
     paginas.marcar(lugares);
   }
@@ -568,4 +581,6 @@ for (const apartado of ["texto", "notas"] as const) {
   });
 }
 // Si la ventana se deja a un lado, que no quede nada sin guardar.
-window.addEventListener("blur", () => void (activo && !acento && guardar()));
+window.addEventListener("blur", () => {
+  if (activo && !acento) guardarSinSoltar();
+});

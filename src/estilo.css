@@ -402,14 +402,14 @@ legend {
   flex: 1;
 }
 
-#vista-lugar {
+[data-visor="lugar"] {
   display: flex;
   align-items: center;
   gap: 8px;
   font-variant-numeric: tabular-nums;
 }
 
-#vista-pagina {
+[data-visor="pagina"] {
   width: 72px;
 }
 
@@ -423,7 +423,7 @@ legend {
   border-color: var(--marca);
 }
 
-#impresas {
+.impresas {
   display: grid;
   grid-template-columns: var(--ancho);
   grid-auto-rows: var(--alto);
@@ -435,33 +435,33 @@ legend {
   background: light-dark(#e6e3ec, #0c0a10);
 }
 
-#impresas:focus-visible {
+.impresas:focus-visible {
   outline-offset: -3px;
 }
 
 /* Un libro abierto: la portada va sola, a la derecha. */
-#impresas.dobles {
+.impresas.dobles {
   grid-template-columns: var(--ancho) var(--ancho);
 }
 
-#impresas.dobles figure:first-child {
+.impresas.dobles figure:first-child {
   grid-column: 2;
 }
 
-#impresas figure {
+.impresas figure {
   position: relative;
   background: #ffffff;
   box-shadow: 0 1px 6px rgb(0 0 0 / 28%);
 }
 
-#impresas img {
+.impresas img {
   display: block;
   width: 100%;
   height: 100%;
 }
 
 /* El doblez entre dos páginas. Va encima: un borde encogería la página un píxel, y se vería borrosa. */
-#impresas.dobles figure:nth-child(even)::after {
+.impresas.dobles figure:nth-child(even)::after {
   content: "";
   position: absolute;
   inset: 0 0 0 auto;
@@ -985,12 +985,53 @@ select {
 
 /* Páginas */
 
+#lado-derecho {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-left: 1px solid var(--linea);
+}
+
 #lado-paginas,
 #busqueda {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 20px 28px 48px;
   background: var(--panel);
+}
+
+#busqueda {
   border-left: 1px solid var(--linea);
+}
+
+#lado-vista {
+  flex: 1;
+  min-height: 0;
+}
+
+/* Sus botones se acomodan en el renglón como los demás. */
+#herramientas-vista {
+  display: contents;
+}
+
+#herramientas-vista p:empty {
+  display: none;
+}
+
+/* Igual de alto que los botones, para que la barra no crezca al cambiar de vista. */
+#herramientas-vista input {
+  padding-block: 4px;
+}
+
+/* Dónde quedó el párrafo en el que se trabaja. Va en el margen, y no sale en el PDF. */
+.aqui {
+  position: absolute;
+  left: 2%;
+  width: 4px;
+  height: 2.2%;
+  border-radius: 2px;
+  background: var(--marca-en-foto);
 }
 
 #paginas {

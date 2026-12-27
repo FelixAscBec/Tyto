@@ -386,6 +386,12 @@ export function seleccion(): { desde: Punto; hasta: Punto } | null {
   return { desde, hasta };
 }
 
+/**
+ * Si el cursor quedó entre dos párrafos y no en uno, como cuando se borra el que lo tenía. Ahí el
+ * navegador escribiría en un renglón propio, que no es de ningún párrafo del libro.
+ */
+export const entreParrafos = () => listas.includes(getSelection()?.focusNode as HTMLElement);
+
 /** El lugar del documento que corresponde a una letra de un párrafo. */
 export function lugarDe({ elemento, letra }: Punto): [Node, number] {
   const textos = document.createTreeWalker(elemento, NodeFilter.SHOW_TEXT);

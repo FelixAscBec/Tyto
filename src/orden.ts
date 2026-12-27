@@ -17,12 +17,14 @@ let pendientes: string[] = [];
 let trabajando = 0;
 let terminar: (resultado: Resultado | null) => void = () => {};
 
+export const FOTOS = ["jpg", "jpeg", "png", "webp", "heic", "heif"];
+
 export type Resultado = { titulo: string; rutas: string[] };
 
 export async function elegirFotos(): Promise<string[]> {
   const rutas = await open({
     multiple: true,
-    filters: [{ name: "Fotos", extensions: ["jpg", "jpeg", "png", "webp", "heic", "heif"] }],
+    filters: [{ name: "Fotos", extensions: FOTOS }],
   });
   return rutas ?? [];
 }

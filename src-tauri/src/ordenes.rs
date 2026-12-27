@@ -12,6 +12,8 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, Response};
 use tauri::{AppHandle, Manager, State, Theme};
+#[cfg(target_os = "macos")]
+use tauri::{WebviewWindow, window::Color};
 use tyto_nucleo::biblioteca::{Ficha, IdLibro};
 use tyto_nucleo::busqueda::Consulta;
 use tyto_nucleo::configuracion::{Apariencia, Configuracion, FormatoDeLibro};
@@ -544,11 +546,32 @@ pub fn configurar(
 
 /// Pone clara u oscura la ventana entera, también su barra.
 pub fn vestir(app: &AppHandle, apariencia: Apariencia) {
-    app.set_theme(match apariencia {
+    let tema = match apariencia {
         Apariencia::Sistema => None,
         Apariencia::Clara => Some(Theme::Light),
         Apariencia::Oscura => Some(Theme::Dark),
-    });
+    };
+    app.set_theme(tema);
+    #[cfg(target_os = "macos")]
+    if let Some(ventana) = app.get_webview_window("main") {
+        // La ventana lleva su propia cuenta: sin esto diría el tema de antes.
+        match ventana.set_theme(tema).and_then(|()| ventana.theme()) {
+            Ok(tema) => pintar_barra(&ventana, tema),
+            Err(error) => eprintln!("No se supo si la ventana es clara u oscura: {error}"),
+        }
+    }
+}
+
+/// En macOS la barra del título es transparente y deja ver el fondo de la ventana.
+#[cfg(target_os = "macos")]
+pub fn pintar_barra(ventana: &WebviewWindow, tema: Theme) {
+    let color = match tema {
+        Theme::Dark => Color(0x16, 0x19, 0x1f, 0xff),
+        _ => Color(0xec, 0xea, 0xe4, 0xff),
+    };
+    if let Err(error) = ventana.set_background_color(Some(color)) {
+        eprintln!("No se pudo pintar la barra de la ventana: {error}");
+    }
 }
 
 /// Abre la carpeta de la biblioteca, para copiarla a otro lado.

@@ -9,6 +9,7 @@ import * as editor from "./editor";
 import * as exportacion from "./exportacion";
 import { buscar, crear } from "./dom";
 import * as lado from "./lado";
+import logo from "./logo.svg?raw";
 import * as orden from "./orden";
 import * as paginas from "./paginas";
 import * as revision from "./revision";
@@ -21,6 +22,8 @@ for (const campo of document.querySelectorAll("input")) {
   campo.setAttribute("autocorrect", "off");
   campo.setAttribute("autocapitalize", "off");
 }
+
+for (const lugar of document.querySelectorAll("[data-logo]")) lugar.innerHTML = logo;
 
 const estante = buscar("biblioteca");
 const lectura = buscar("lectura");
@@ -161,7 +164,6 @@ async function crearDePdf(rutas: string[]) {
 }
 
 async function crearDeFotos(rutas: string[]) {
-  if (rutas.length === 0) return;
   mostrar("orden");
   const resultado = await orden.ordenar(rutas);
   if (!resultado) return irALaBiblioteca();
@@ -181,14 +183,24 @@ async function intentar<T>(hacer: () => Promise<T>): Promise<T | null> {
   }
 }
 
-buscar("volver").addEventListener("click", irALaBiblioteca);
-buscar("nuevo-pdf").addEventListener("click", async () => {
-  const ruta = await open({ filters: [{ name: "PDF", extensions: ["pdf"] }] });
-  if (ruta) await crearDePdf([ruta]);
-});
-buscar("nuevo-fotos").addEventListener("click", async () =>
-  crearDeFotos(await orden.elegirFotos()),
+/** De clara a oscura y al revés. Para seguir a la computadora está la configuración. */
+const oscura = matchMedia("(prefers-color-scheme: dark)");
+const tema = buscar("tema");
+const nombrarTema = () => {
+  tema.title = `Cambiar a la apariencia ${oscura.matches ? "clara" : "oscura"}`;
+};
+nombrarTema();
+oscura.addEventListener("change", nombrarTema);
+tema.addEventListener("click", () =>
+  intentar(() => configuracion.vestir(oscura.matches ? "clara" : "oscura")),
 );
+
+buscar("volver").addEventListener("click", irALaBiblioteca);
+buscar("nuevo").addEventListener("click", async () => {
+  const filters = [{ name: "PDF o fotos", extensions: ["pdf", ...orden.FOTOS] }];
+  const rutas = await open({ multiple: true, filters });
+  if (rutas) await agregarLibros(rutas);
+});
 pausa.addEventListener("click", async () => {
   pausa.disabled = true;
   avance.textContent = leyendo ? "Terminando la página…" : "Preparando la lectura…";
@@ -245,12 +257,13 @@ void configuracion
 void getCurrentWebview().onDragDropEvent(({ payload }) => {
   estante.classList.toggle("soltar", payload.type === "enter" || payload.type === "over");
   // Solo en la biblioteca: en medio de una corrección sería una sorpresa.
-  if (payload.type !== "drop" || estante.hidden) return;
-  const pdfs = payload.paths.filter((ruta) => ruta.toLowerCase().endsWith(".pdf"));
-  void (pdfs.length > 0 ? crearDePdf(pdfs) : soltarFotos(payload.paths));
+  if (payload.type === "drop" && !estante.hidden) void agregarLibros(payload.paths);
 });
 
-async function soltarFotos(rutas: string[]) {
+/** Un libro por cada PDF, o uno solo con todas las fotos. */
+async function agregarLibros(rutas: string[]) {
+  const pdfs = rutas.filter((ruta) => ruta.toLowerCase().endsWith(".pdf"));
+  if (pdfs.length > 0) return crearDePdf(pdfs);
   const fotos = await invoke<string[]>("ordenar_fotos", { rutas });
   if (fotos.length > 0) await crearDeFotos(fotos);
   else biblioteca.decir("Tyto abre archivos PDF y fotos JPG, PNG, WebP o HEIC.");

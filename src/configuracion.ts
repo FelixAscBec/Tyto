@@ -23,6 +23,14 @@ export const cuandoCambie = (hacer: (configuracion: Configuracion) => void) => a
 
 export const cargar = async () => aplicar(await invoke<Configuracion>("configuracion"));
 
+/** Cambia solo eso de la configuración, sin abrir la ventana. */
+export async function vestir(apariencia: Configuracion["apariencia"]) {
+  if (actual) await guardar({ ...actual, apariencia });
+}
+
+const guardar = async (nueva: Configuracion) =>
+  aplicar(await invoke<Configuracion>("configurar", { nueva }));
+
 function aplicar(nueva: Configuracion) {
   actual = nueva;
   // Clara u oscura, lo decide la ventana entera desde Rust.
@@ -68,7 +76,7 @@ function abrir() {
 formulario.addEventListener("submit", async (evento) => {
   evento.preventDefault();
   try {
-    aplicar(await invoke<Configuracion>("configurar", { nueva: leer() }));
+    await guardar(leer());
     ventana.close();
   } catch (error) {
     fallo.textContent = String(error);

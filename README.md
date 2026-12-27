@@ -18,15 +18,16 @@ Todo ocurre en tu equipo: no sube nada a internet. Funciona en Windows, macOS y 
 - Sugiere correcciones, propone los signos `¡` y `—` que el OCR confunde, y permite deshacer.
 - Cuenta las dudas que faltan y las que ya resolviste.
 - Tiene un editor para escribir, cortar, unir y mover párrafos, y darles tipo, posición, sangría,
-  negritas y cursivas.
+  negritas, cursivas y saltos de página.
 - Guarda las notas al pie en su propio apartado, separadas del texto.
 - Reemplaza las imágenes de la foto por otras.
 - Busca y reemplaza en todo el libro, mostrando cada cambio antes de hacerlo.
 - Empieza desde un PDF o desde fotos JPG, PNG, WebP o HEIC, que se ordenan antes de leer.
 - Guarda solo cada página y cada corrección. Al abrir un libro, sigue donde te quedaste.
 - Pausa y reanuda la lectura, y permite agregar páginas después.
-- Exporta en EPUB y en PDF con capítulos, índice, portada, imágenes y notas enlazadas. En el PDF
-  eliges los márgenes.
+- Exporta en EPUB y en PDF con capítulos, índice, portada, imágenes y notas enlazadas.
+- En el PDF eliges el tamaño de la página, los márgenes, la letra y qué lleva cada página.
+- Muestra una vista previa del PDF, página por página, antes de guardarlo.
 - Antes de exportar, avisa de las dudas sin revisar y de las páginas que faltan.
 
 En cinco fotos reales de celular se equivocó en 0.20 % de las letras. Un libro de 142 páginas tarda 7
@@ -46,7 +47,22 @@ minutos en una Mac M1 Pro. Las mediciones están en [fase0/README.md](fase0/READ
   tamaño o quitar.
 - El margen interior del PDF es el del lomo: cambia de lado en cada página, para imprimirlo por los dos
   lados. Los márgenes de un EPUB los pone cada lector.
+- Un salto de página empieza un párrafo en una página nueva, en el PDF y en el EPUB. Entre dos títulos
+  seguidos los separa: «Primera parte» queda sola en su página.
 - La portada es la foto de la cubierta o una con el título y el autor.
+
+## Configuración
+
+El botón **Configuración** de la biblioteca guarda lo que vale para todos los libros:
+
+- La apariencia clara u oscura, el tamaño del texto en la ventana, si un libro se abre para revisarlo o
+  para editarlo, y si se empieza a leer en cuanto se agrega.
+- El formato y el lugar de las notas al exportar.
+- El diseño del PDF: tamaño de página, márgenes, letra, renglones, párrafos, índice, encabezados,
+  números de página y si los capítulos empiezan en página derecha.
+
+Al exportar un libro puedes cambiarle el diseño solo a ese. Lo que no le cambies sigue a la
+configuración, aunque la cambies después.
 
 ## Dónde se guardan los libros
 
@@ -65,6 +81,7 @@ El historial para deshacer dura mientras el libro está abierto; las correccione
 - **Revisar** recorre las dudas de una en una, con el recorte de la foto y sus sugerencias.
 - **Editar** abre el texto para escribir en él. Enter corta un párrafo y Retroceso, al principio, lo une
   con el anterior. Los botones cambian los párrafos seleccionados, o el del cursor.
+- **Vista previa** muestra las páginas del PDF, y empieza por la del cursor.
 
 Todo se guarda solo. Lo que agregas no se marca como duda, y lo que no tocas conserva las suyas.
 
@@ -81,11 +98,13 @@ Todo se guarda solo. Lo que agregas no se marca como duda, y lo que no tocas con
 | --- | --- |
 | Ctrl + B, o ⌘B | Negrita |
 | Ctrl + I, o ⌘I | Cursiva |
+| Ctrl + Enter, o ⌘ Enter | Salto de página en el cursor. Retroceso lo quita |
 
 | Tecla | Siempre |
 | --- | --- |
 | Ctrl + Z, o ⌘Z | Deshace. Con mayúsculas, rehace |
 | Ctrl + F, o ⌘F | Busca y reemplaza |
+| ⌘, en una Mac | Configuración |
 
 ## Cómo construirla
 
@@ -103,7 +122,7 @@ npm run tauri dev
 se detiene al acomodar los iconos del DMG, usa `CI=true npm run tauri build`.
 
 Al cambiar las dependencias, corre `npm run licencias`. GitHub construye los instaladores en cada
-cambio, los instala y prueba que lean, editen y exporten dos páginas sin internet.
+cambio, los instala y prueba que lean, editen, muestren y exporten dos páginas sin internet.
 
 Para sacar una versión, cambia el número en `Cargo.toml` y `package.json`, y sube una etiqueta como
 `v0.1.0`: GitHub deja un borrador con los instaladores, y solo falta publicarlo.
@@ -124,6 +143,6 @@ Para sacar una versión, cambia el número en `Cargo.toml` y `package.json`, y s
 GPL-3.0, con [un permiso adicional](recursos/licencias/permiso.txt) para incluir en el instalador de
 Windows las bibliotecas de Microsoft Visual C++. Los modelos PP-OCRv6, UVDoc y PP-DocLayoutV4 usan Apache 2.0. El diccionario español de
 Hunspell usa GPL-3.0, LGPL-3.0 o MPL-1.1. El PDF lo compone [Typst](https://typst.app), con Apache 2.0, y
-usa la letra Libertinus, con licencia OFL. Los modelos los ejecuta ONNX Runtime, con licencia MIT.
+usa las letras Libertinus, con licencia OFL, y New Computer Modern, con licencia GUST. Los modelos los ejecuta ONNX Runtime, con licencia MIT.
 
 La lista completa está en [recursos/licencias](recursos/licencias) y en la ventana «Acerca de Tyto».

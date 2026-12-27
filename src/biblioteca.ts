@@ -4,6 +4,7 @@ import { buscar, crear } from "./dom";
 import type { Ficha } from "./tipos";
 
 const libros = buscar("libros");
+const nuevo = buscar("nuevo");
 const vacia = buscar("vacia");
 const filtro = buscar<HTMLInputElement>("filtro");
 const aviso = buscar("aviso");
@@ -52,7 +53,7 @@ export function decir(mensaje: string | null) {
 function dibujar() {
   const buscado = sinAcentos(filtro.value.trim());
   const visibles = fichas.filter((f) => sinAcentos(`${f.titulo} ${f.autor}`).includes(buscado));
-  libros.replaceChildren(...visibles.map(crearLibro));
+  libros.replaceChildren(nuevo, vacia, ...visibles.map(crearLibro));
   if (fichas.length > 0 && visibles.length === 0) {
     libros.append(crear("p", { className: "ayuda" }, "Ningún libro coincide."));
   }
@@ -63,7 +64,8 @@ const sinAcentos = (texto: string) =>
   texto.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
 
 function crearLibro(ficha: Ficha): HTMLElement {
-  const portada = crear("button", { type: "button", className: "portada" });
+  // Toda la tarjeta abre el libro: el botón se extiende sobre ella.
+  const portada = crear("button", { type: "button", className: "portada", title: ficha.titulo });
   portada.setAttribute("aria-label", `Abrir ${ficha.titulo}`);
   if (ficha.portada) {
     portada.append(crear("img", { src: convertFileSrc(ficha.portada), alt: "", loading: "lazy" }));
@@ -74,18 +76,18 @@ function crearLibro(ficha: Ficha): HTMLElement {
 
   const editar = crear("button", { type: "button" }, "Editar");
   editar.addEventListener("click", () => void cambiarDatos(ficha));
-  const borrar = crear("button", { type: "button" }, "Borrar");
+  const borrar = crear("button", { type: "button", className: "peligro" }, "Borrar");
   borrar.addEventListener("click", () => void quitar(ficha));
 
   const libro = crear(
     "article",
     { className: "libro" },
     portada,
-    crear("h2", { title: ficha.titulo }, ficha.titulo),
+    crear("h2", {}, ficha.titulo),
     crear("p", { className: "autor" }, ficha.autor),
     crearAvance(ficha),
-    crear("div", { className: "fila" }, editar, borrar),
     crear("p", { className: "fallo" }, sinLeer(ficha)),
+    crear("div", { className: "fila" }, editar, borrar),
   );
   libro.dataset.libro = String(ficha.id);
   return libro;
@@ -93,6 +95,7 @@ function crearLibro(ficha: Ficha): HTMLElement {
 
 function crearAvance(ficha: Ficha): HTMLElement {
   const { texto, hecho } = estado(ficha);
+  const insignia = hecho === 1 ? "insignia bien" : "insignia";
   const barra = crear("progress", { max: 1, value: hecho });
   barra.setAttribute("aria-label", texto);
   const lugar = ficha.pagina ? `Te quedaste en la página ${ficha.pagina}` : "";
@@ -100,8 +103,8 @@ function crearAvance(ficha: Ficha): HTMLElement {
     "div",
     { className: "avance" },
     barra,
-    crear("p", {}, texto),
-    crear("p", { className: "ayuda" }, lugar),
+    crear("p", { className: insignia }, texto),
+    crear("p", { className: "lugar" }, lugar),
   );
 }
 

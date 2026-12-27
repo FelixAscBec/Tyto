@@ -1,3 +1,5 @@
+<img src="src/logo.svg" alt="Una lechuza delante de un libro abierto" width="180">
+
 # Tyto
 
 Convierte fotos de un libro en texto limpio, sin salir de tu computadora.
@@ -77,6 +79,9 @@ En **Letra** aparecen las dos que trae Tyto y las instaladas en la computadora q
 en español, con unos renglones de muestra. Si la que eliges no tiene cursiva, esas palabras salen con la
 de Libertinus. Si un día no está instalada, el libro sale completo con Libertinus y la ventana lo avisa.
 
+El botón **Tema**, al lado, cambia entre clara y oscura. Para que Tyto siga a la computadora, elige «La de
+la computadora» en **Apariencia**.
+
 Al exportar un libro puedes cambiarle el diseño solo a ese. Lo que no le cambies sigue a la
 configuración, aunque la cambies después.
 
@@ -138,7 +143,8 @@ npm run tauri dev
 `npm run tauri build` deja los instaladores de tu sistema en `target/release/bundle`. En una Mac, si
 se detiene al acomodar los iconos del DMG, usa `CI=true npm run tauri build`.
 
-Al cambiar las dependencias, corre `npm run licencias`. GitHub construye los instaladores en cada
+Al cambiar las dependencias, corre `npm run licencias`. Al cambiar el logo, que está en `src/logo.svg`,
+corre `npm run iconos` en una Mac. GitHub construye los instaladores en cada
 cambio, los instala y prueba que lean, editen, muestren y exporten dos páginas sin internet.
 
 Para sacar una versión, cambia el número en `Cargo.toml` y `package.json`, y sube una etiqueta como
@@ -153,7 +159,7 @@ Para sacar una versión, cambia el número en `Cargo.toml` y `package.json`, y s
 | `src` | La ventana, en TypeScript |
 | `fase0` | Herramienta para medir qué tan bien se lee |
 | `pruebas` | Maneja la app ya instalada, como lo haría una persona |
-| `recursos` | Licencias, y los modelos y el diccionario, que se descargan aparte |
+| `recursos` | Licencias, el guion de los iconos, y los modelos y el diccionario, que se descargan aparte |
 
 ## Licencia
 

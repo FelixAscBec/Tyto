@@ -185,6 +185,12 @@ try {
   await configurar({ apariencia: "clara" });
   await insistir("poner clara la ventana", 10, async () => !(await oscura()));
   comprobar(true, "Cambia la apariencia desde la configuración");
+  await pulsar("tema");
+  await insistir("poner oscura la ventana con el botón Tema", 10, oscura);
+  await capturar("2-oscura");
+  await pulsar("tema");
+  await insistir("volver a la ventana clara con el botón Tema", 10, async () => !(await oscura()));
+  comprobar(true, "Cambia la apariencia con el botón Tema");
 
   await pulsar("abrir-configuracion");
   const enElDiseno = (que) =>

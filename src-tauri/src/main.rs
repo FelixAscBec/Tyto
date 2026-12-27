@@ -37,7 +37,10 @@ fn main() {
             // Solo sirven mientras se ordenan las fotos de un libro nuevo.
             let _ = std::fs::remove_dir_all(app.path().app_cache_dir()?.join("miniaturas"));
             #[cfg(target_os = "macos")]
-            app.set_menu(menu::crear(app)?)?;
+            {
+                app.set_menu(menu::crear(app)?)?;
+                pintar_con_el_sistema(app);
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -77,6 +80,19 @@ fn main() {
     let app = app.on_menu_event(menu::atender);
     app.run(tauri::generate_context!())
         .expect("no se pudo abrir la ventana de Tyto");
+}
+
+/// Si la computadora pasa de clara a oscura con Tyto abierto, la barra también cambia.
+#[cfg(target_os = "macos")]
+fn pintar_con_el_sistema(app: &tauri::App) {
+    if let Some(ventana) = app.get_webview_window("main") {
+        let barra = ventana.clone();
+        ventana.on_window_event(move |evento| {
+            if let tauri::WindowEvent::ThemeChanged(tema) = evento {
+                ordenes::pintar_barra(&barra, *tema);
+            }
+        });
+    }
 }
 
 fn explicar_y_salir(app: &tauri::App, error: &anyhow::Error) -> Result<(), Box<dyn Error>> {

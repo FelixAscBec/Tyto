@@ -1,21 +1,73 @@
+/* Los colores van por pares: primero «Papel de Archivo» (claro) y después «Nocturno de Archivo» (oscuro). */
 :root {
   color-scheme: light dark;
-  --fondo: light-dark(#ffffff, #1b1920);
-  --panel: light-dark(#f6f5f9, #131117);
-  --tinta: light-dark(#1f1c26, #ece9f2);
-  --tinta-suave: light-dark(#625d6e, #a8a2b6);
-  --linea: light-dark(#dedbe6, #37333f);
-  --marca: light-dark(#6631d7, #a98bf5);
-  --sobre-marca: light-dark(#ffffff, #1b1427);
-  --alerta: light-dark(#a3221a, #ff9d94);
-  --desconocida: light-dark(#ffd9d6, #5c2723);
-  --desconocida-linea: light-dark(#b3261e, #ff9d94);
-  --dudosa: light-dark(#ffeb9c, #544510);
-  --dudosa-linea: light-dark(#8a6400, #ffd54a);
+  --fondo: light-dark(#f5f4f0, #121418);
+  --superficie: light-dark(#ffffff, #1a1d24);
+  --elevada: light-dark(#faf9f5, #20242d);
+  --encima: light-dark(#efece2, #222630);
+  --activa: light-dark(#e5e1d4, #282d39);
+  --velo: light-dark(rgb(18 20 24 / 40%), rgb(9 11 14 / 72%));
+
+  --linea-suave: light-dark(#eae8e1, #232731);
+  --linea: light-dark(#dad7ce, #2a2f3a);
+  --linea-fuerte: light-dark(#bdc3cc, #3b4252);
+  --foco: light-dark(#5e6b78, #8e9ba8);
+
+  --tinta: light-dark(#16191f, #f4f2ec);
+  --tinta-suave: light-dark(#4e5866, #b0b8c4);
+  --tinta-tenue: light-dark(#6e7887, #7d8794);
+  --tinta-apagada: light-dark(#a0a8b3, #525a66);
+
+  --acento: light-dark(#1e232b, #efece2);
+  --acento-encima: light-dark(#2c333f, #e3dec9);
+  --acento-activo: light-dark(#121418, #d6d0b8);
+  --sobre-acento: light-dark(#f4f2ec, #121418);
+  --plata: light-dark(#647282, #8e9ba8);
+  --plata-tenue: light-dark(rgb(100 114 130 / 12%), rgb(142 155 168 / 14%));
+
+  --bien: light-dark(#2b5c3f, #a8ceb3);
+  --bien-fondo: light-dark(rgb(59 122 84 / 10%), rgb(123 168 136 / 14%));
+  --bien-linea: light-dark(rgb(59 122 84 / 25%), rgb(123 168 136 / 30%));
+  --peligro: light-dark(#8f2f2f, #eb9494);
+  --peligro-fondo: light-dark(rgb(184 66 66 / 10%), rgb(217 107 107 / 14%));
+  --peligro-linea: light-dark(rgb(184 66 66 / 30%), rgb(217 107 107 / 38%));
+
+  --campo: light-dark(#ffffff, #171a21);
+  --campo-activo: light-dark(#ffffff, #1a1d24);
+  --campo-pista: light-dark(#7b8594, #7d8794);
+  --tarjeta-linea: light-dark(#e3e0d8, #2a2f3a);
+  --tarjeta-linea-encima: light-dark(#c6cfd8, #3b4252);
+  --hueco: light-dark(rgb(255 255 255 / 45%), rgb(26 29 36 / 45%));
+  --hueco-linea: light-dark(#aebac6, #343a46);
+  --insignia: light-dark(#efece2, #222630);
+  --insignia-linea: light-dark(#e2ddd0, #2f3542);
+  --carril: light-dark(#e5e2da, #2a2f3a);
+  --recorrido: light-dark(#4d5968, #efece2);
+
+  --panel-de-texto: light-dark(#faf9f5, #14161b);
+  --herramientas: light-dark(#f0eee8, #1a1d24);
+  --letra-del-libro: light-dark(#1c1f26, #efece2);
+  --seleccion: light-dark(rgb(100 114 130 / 20%), rgb(142 155 168 / 28%));
+  --desconocida: var(--peligro-fondo);
+  --desconocida-linea: light-dark(#b84242, #d96b6b);
+  --dudosa: light-dark(rgb(168 117 35 / 14%), rgb(214 168 92 / 18%));
+  --dudosa-linea: light-dark(#a87523, #d6a85c);
+  --llamada: light-dark(#5e6b78, #8e9ba8);
+  --mesa-de-papel: light-dark(#e8e6df, #0f1115);
+  --papel: light-dark(#fcfbf7, #f4f1e8);
+  --tinta-en-papel: #1e1d1b;
+
+  --sombra-chica: 0 1px 2px light-dark(rgb(18 20 24 / 5%), rgb(0 0 0 / 32%));
+  --sombra: light-dark(rgb(18 20 24 / 7%), rgb(0 0 0 / 38%)) 0 4px 14px;
+  --sombra-grande: light-dark(rgb(18 20 24 / 11%), rgb(0 0 0 / 50%)) 0 14px 36px;
+  --sombra-de-papel: light-dark(rgb(18 20 24 / 10%), rgb(0 0 0 / 45%)) 0 8px 26px;
+
+  --logo-trazo: light-dark(#5e6b78, #8e9ba8);
   /* Las fotos son claras aunque la ventana esté oscura. */
-  --marca-en-foto: #6631d7;
+  --marca-en-foto: #3e6b94;
+
   font-family: system-ui, sans-serif;
-  accent-color: var(--marca);
+  accent-color: var(--plata);
   color: var(--tinta);
   background: var(--fondo);
 }
@@ -33,10 +85,14 @@ body {
   height: 100vh;
 }
 
+::selection {
+  background: var(--seleccion);
+}
+
 button {
   font: inherit;
   color: inherit;
-  background: transparent;
+  background: var(--superficie);
   border: 1px solid var(--linea);
   border-radius: 8px;
   padding: 8px 14px;
@@ -44,24 +100,99 @@ button {
 }
 
 button:hover:enabled {
-  border-color: var(--marca);
+  background: var(--encima);
+  border-color: var(--linea-fuerte);
+}
+
+button:active:enabled {
+  background: var(--activa);
 }
 
 button:disabled {
-  opacity: 0.45;
+  color: var(--tinta-apagada);
 }
 
 :focus-visible {
-  outline: 3px solid var(--marca);
+  outline: 3px solid var(--foco);
   outline-offset: 2px;
 }
 
 button.principal {
-  color: var(--sobre-marca);
-  background: var(--marca);
-  border-color: var(--marca);
+  color: var(--sobre-acento);
+  background: var(--acento);
+  border-color: var(--acento);
   font-weight: 600;
   padding: 12px 22px;
+}
+
+button.principal:hover:enabled {
+  background: var(--acento-encima);
+  border-color: var(--acento-encima);
+}
+
+button.principal:active:enabled {
+  background: var(--acento-activo);
+}
+
+button.principal:disabled {
+  opacity: 0.45;
+}
+
+button.peligro:hover:enabled {
+  color: var(--peligro);
+  background: var(--peligro-fondo);
+  border-color: var(--peligro-linea);
+}
+
+button.con-dibujo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dibujo {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: var(--plata);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+progress {
+  appearance: none;
+  height: 8px;
+  border: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--carril);
+}
+
+progress::-webkit-progress-bar {
+  background: var(--carril);
+}
+
+progress::-webkit-progress-value {
+  background: var(--recorrido);
+  border-radius: 4px;
+}
+
+.logo svg {
+  display: block;
+  width: 100%;
+}
+
+/* En chico, las líneas del dibujo se adelgazan tanto que hay que engrosarlas. */
+.logo.chico path {
+  stroke: var(--logo-trazo);
+  stroke-width: var(--grueso);
+  stroke-linejoin: round;
+}
+
+.logo.chico .trazo {
+  fill: var(--logo-trazo);
 }
 
 .ayuda {
@@ -70,7 +201,7 @@ button.principal {
 
 .fallo,
 #aviso {
-  color: var(--alerta);
+  color: var(--peligro);
 }
 
 .separador {
@@ -86,8 +217,13 @@ button.principal {
   padding: 28px 36px 48px;
 }
 
+#biblioteca {
+  display: flex;
+  flex-direction: column;
+}
+
 #biblioteca.soltar {
-  outline: 3px dashed var(--marca);
+  outline: 3px dashed var(--foco);
   outline-offset: -14px;
 }
 
@@ -97,51 +233,147 @@ button.principal {
   flex-wrap: wrap;
   align-items: center;
   gap: 12px;
-  margin-bottom: 24px;
+  margin-bottom: 26px;
+}
+
+#biblioteca > header {
+  flex-wrap: nowrap;
 }
 
 #biblioteca h1 {
   flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 13px;
   font-size: 30px;
 }
 
+#biblioteca h1 .logo {
+  --grueso: 10px;
+  width: 46px;
+}
+
+#biblioteca > header > button {
+  font-size: 15px;
+  height: 36px;
+  padding-block: 0;
+  box-shadow: var(--sombra-chica);
+}
+
+.buscador {
+  position: relative;
+  /* En la ventana más angosta se encoge, para que todo siga en un renglón. */
+  flex: 0 1 256px;
+}
+
+.buscador .dibujo {
+  position: absolute;
+  top: 9px;
+  left: 11px;
+  pointer-events: none;
+}
+
 #filtro {
-  width: 260px;
+  appearance: none;
+  width: 100%;
+  height: 36px;
+  padding-left: 36px;
+  font-size: 15px;
+  box-shadow: var(--sombra-chica);
 }
 
 #aviso {
   margin-bottom: 20px;
 }
 
-#vacia {
-  display: grid;
-  gap: 10px;
-  max-width: 48ch;
-  margin: 14vh auto 0;
-  text-align: center;
-  line-height: 1.5;
-}
-
 #libros {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-  gap: 32px 24px;
+  gap: 16px;
+}
+
+#nuevo {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  /* Lo que mide un libro, para cuando todavía no hay ninguno. */
+  min-height: 430px;
+  color: var(--tinta-suave);
+  background: var(--hueco);
+  border: 2px dashed var(--hueco-linea);
+  border-radius: 10px;
+  font-size: 15px;
+}
+
+#nuevo .dibujo {
+  width: 24px;
+  height: 24px;
+}
+
+#nuevo:hover,
+.soltar #nuevo {
+  color: var(--tinta);
+  background: var(--superficie);
+  border-color: var(--foco);
+}
+
+#vacia {
+  /* A la derecha de «Añadir libro», hasta donde alcance. */
+  grid-column: 2 / -1;
+  align-self: center;
+  display: grid;
+  gap: 10px;
+  max-width: 44ch;
+  padding-left: 24px;
+  color: var(--tinta-suave);
+  line-height: 1.5;
+}
+
+#vacia h2 {
+  color: var(--tinta);
+}
+
+#libros > .ayuda {
+  align-self: center;
+  text-align: center;
 }
 
 .libro {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
+  padding: 16px;
   font-size: 14px;
+  background: var(--superficie);
+  border: 1px solid var(--tarjeta-linea);
+  border-radius: 10px;
+  box-shadow: var(--sombra-chica);
+}
+
+.libro:hover {
+  background: var(--elevada);
+  border-color: var(--tarjeta-linea-encima);
+  box-shadow: var(--sombra);
 }
 
 .portada {
-  height: 280px;
+  height: 258px;
   padding: 0;
+  border: 0;
   overflow: hidden;
-  background: var(--panel);
+  background: var(--encima);
   white-space: normal;
   font-size: 18px;
+}
+
+/* Un clic en cualquier parte de la tarjeta abre el libro. */
+.portada::after {
+  content: "";
+  position: absolute;
+  inset: 0;
 }
 
 .portada img {
@@ -153,21 +385,43 @@ button.principal {
 }
 
 .libro h2 {
-  font-size: 16px;
-  margin-top: 6px;
+  font-size: 17px;
+  margin-top: 8px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.autor {
+  color: var(--tinta-suave);
+}
+
 .avance {
   display: grid;
-  gap: 6px;
+  gap: 8px;
+  justify-items: start;
+}
+
+.insignia {
+  padding: 1px 8px;
+  color: var(--tinta-suave);
+  background: var(--insignia);
+  border: 1px solid var(--insignia-linea);
+  border-radius: 10px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.insignia.bien {
+  color: var(--bien);
+  background: var(--bien-fondo);
+  border-color: var(--bien-linea);
 }
 
 /* Lo que aparece y desaparece no debe mover los botones de debajo. */
-.libro .ayuda {
+.lugar {
   min-height: 1.3em;
+  color: var(--tinta-tenue);
 }
 
 .libro .autor:empty,
@@ -177,15 +431,20 @@ button.principal {
 
 .libro progress {
   width: 100%;
-  accent-color: var(--marca);
 }
 
 .libro .fila {
-  margin-top: 4px;
+  position: relative;
+  margin-top: auto;
+  padding-top: 4px;
+  /* Entre los botones, el clic sigue siendo de la tarjeta. */
+  pointer-events: none;
 }
 
 .libro .fila button {
   padding: 5px 10px;
+  border-radius: 7px;
+  pointer-events: auto;
 }
 
 dialog {
@@ -194,11 +453,12 @@ dialog {
   border-radius: 12px;
   padding: 24px;
   color: var(--tinta);
-  background: var(--fondo);
+  background: var(--elevada);
+  box-shadow: var(--sombra-grande);
 }
 
 dialog::backdrop {
-  background: rgb(0 0 0 / 45%);
+  background: var(--velo);
 }
 
 dialog form {
@@ -207,7 +467,7 @@ dialog form {
   width: 340px;
 }
 
-dialog label:not(.opcion) {
+dialog form label:not(.opcion) {
   display: grid;
   gap: 4px;
   align-content: start;
@@ -219,20 +479,23 @@ dialog form {
 
 /* Acerca de */
 
-#biblioteca {
-  display: flex;
-  flex-direction: column;
-}
-
 #biblioteca > footer {
   margin-top: auto;
   padding-top: 40px;
-  font-size: 13px;
+  font-size: 13.5px;
 }
 
 #biblioteca > footer button {
-  padding: 5px 10px;
-  color: var(--tinta-suave);
+  padding: 4px 10px;
+}
+
+#biblioteca > footer .logo {
+  --grueso: 24px;
+  width: 22px;
+}
+
+#acerca .logo {
+  width: 132px;
 }
 
 #acerca form {
@@ -246,7 +509,7 @@ dialog form {
   overflow: auto;
   margin-top: 8px;
   padding: 10px;
-  background: var(--panel);
+  background: var(--fondo);
   border: 1px solid var(--linea);
   border-radius: 8px;
   font-size: 11px;
@@ -264,6 +527,7 @@ dialog form {
 
 #configuracion form,
 #exportacion form {
+  gap: 12px;
   width: auto;
 }
 
@@ -275,10 +539,10 @@ dialog form {
 
 .columna {
   display: grid;
-  gap: 14px;
+  gap: 12px;
   align-content: start;
   /* En la ventana más angosta también caben las dos. */
-  width: clamp(300px, 50vw - 56px, 370px);
+  width: clamp(300px, 50vw - 58px, 370px);
 }
 
 .columna h3,
@@ -294,11 +558,13 @@ dialog form {
 .columna select,
 .columna input:not([type="checkbox"], [type="radio"]) {
   width: 100%;
+  /* Para que todo quepa sin desplazarse en la ventana normal. */
+  padding-block: 4px;
 }
 
 [data-diseno] {
   display: grid;
-  gap: 14px;
+  gap: 11px;
 }
 
 fieldset {
@@ -327,9 +593,9 @@ legend {
 
 .hojas div {
   position: relative;
-  height: 112px;
-  background: #ffffff;
-  border: 1px solid #b9b5c4;
+  height: 106px;
+  background: var(--papel);
+  border: 1px solid var(--plata);
 }
 
 .hojas div:first-child {
@@ -343,7 +609,7 @@ legend {
 /* El lugar del texto, como renglones. */
 .hojas i {
   position: absolute;
-  background: repeating-linear-gradient(#6631d7 0 1.5px, transparent 1.5px 5px);
+  background: repeating-linear-gradient(#647282 0 1.5px, transparent 1.5px 5px);
   opacity: 0.55;
 }
 
@@ -353,13 +619,10 @@ legend {
   gap: 8px 12px;
 }
 
-/* Sobre papel blanco, también con la ventana oscura. */
 .muestra {
   grid-column: 1 / -1;
   width: 100%;
   aspect-ratio: 230 / 58;
-  background: #ffffff;
-  border: 1px solid #b9b5c4;
   border-radius: 6px;
 }
 
@@ -373,7 +636,7 @@ legend {
 
 .opciones {
   display: grid;
-  gap: 8px;
+  gap: 5px;
 }
 
 #fallo-al-configurar:empty {
@@ -385,8 +648,12 @@ legend {
   position: sticky;
   bottom: -24px;
   margin: 0 -24px -24px;
-  padding: 12px 24px 24px;
-  background: var(--fondo);
+  padding: 8px 24px 24px;
+  background: var(--elevada);
+}
+
+.acciones .principal {
+  padding-block: 10px;
 }
 
 /* Vista previa */
@@ -435,12 +702,6 @@ legend {
   padding: 8px 14px;
 }
 
-#vista header .grupo button[aria-pressed="true"] {
-  color: var(--sobre-marca);
-  background: var(--marca);
-  border-color: var(--marca);
-}
-
 .impresas {
   display: grid;
   grid-template-columns: var(--ancho);
@@ -450,7 +711,7 @@ legend {
   row-gap: 36px;
   padding: 24px;
   overflow: auto;
-  background: light-dark(#e6e3ec, #0c0a10);
+  background: var(--mesa-de-papel);
 }
 
 .impresas:focus-visible {
@@ -468,8 +729,9 @@ legend {
 
 .impresas figure {
   position: relative;
-  background: #ffffff;
-  box-shadow: 0 1px 6px rgb(0 0 0 / 28%);
+  isolation: isolate;
+  background: var(--papel);
+  box-shadow: var(--sombra-de-papel);
 }
 
 .impresas img {
@@ -478,13 +740,29 @@ legend {
   height: 100%;
 }
 
+/* La página llega negra sobre blanco: en la ventana toma el tono del papel y de su tinta. */
+.impresas img {
+  position: relative;
+  z-index: -1;
+  mix-blend-mode: multiply;
+}
+
+.impresas figure::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--tinta-en-papel);
+  mix-blend-mode: lighten;
+  pointer-events: none;
+}
+
 /* El doblez entre dos páginas. Va encima: un borde encogería la página un píxel, y se vería borrosa. */
 .impresas.dobles figure:nth-child(even)::after {
   content: "";
   position: absolute;
   inset: 0 0 0 auto;
   width: 1px;
-  background: #d5d1dd;
+  background: rgb(30 29 27 / 16%);
 }
 
 /* Exportar */
@@ -569,7 +847,7 @@ legend {
   place-items: center;
   height: 210px;
   overflow: hidden;
-  background: var(--panel);
+  background: var(--superficie);
   border: 1px solid var(--linea);
   border-radius: 6px;
   color: var(--tinta-suave);
@@ -638,7 +916,6 @@ legend {
 
 #avance-dudas {
   width: 110px;
-  accent-color: var(--marca);
 }
 
 #avance {
@@ -649,7 +926,6 @@ legend {
 
 #barra {
   width: 140px;
-  accent-color: var(--marca);
 }
 
 .fila {
@@ -665,6 +941,7 @@ legend {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  background: var(--panel-de-texto);
 }
 
 .herramientas {
@@ -674,6 +951,7 @@ legend {
   align-items: center;
   gap: 8px;
   padding: 8px 20px;
+  background: var(--herramientas);
   border-bottom: 1px solid var(--linea);
   font-size: 14px;
 }
@@ -685,8 +963,8 @@ legend {
 }
 
 .herramientas select {
-  max-width: 150px;
-  padding: 6px 8px;
+  max-width: 160px;
+  padding-block: 6px;
 }
 
 /* Sus botones se acomodan en el renglón como los demás. */
@@ -720,10 +998,11 @@ legend {
   position: relative;
 }
 
-.herramientas button[aria-pressed="true"] {
-  color: var(--sobre-marca);
-  background: var(--marca);
-  border-color: var(--marca);
+button[aria-pressed="true"],
+button[aria-pressed="true"]:hover:enabled {
+  color: var(--sobre-acento);
+  background: var(--acento);
+  border-color: var(--acento);
 }
 
 .herramientas svg {
@@ -751,6 +1030,7 @@ legend {
   /* Se elige en la configuración. */
   font-size: var(--letra, 18px);
   line-height: 1.6;
+  color: var(--letra-del-libro);
 }
 
 /* En un libro largo, solo se dibujan los párrafos que se ven. */
@@ -813,10 +1093,10 @@ legend {
   content: "Salto de página";
   display: block;
   margin: 22px 0 14px;
-  color: var(--marca);
+  color: var(--plata);
   background:
-    linear-gradient(var(--fondo), var(--fondo)) center / 128px 100% no-repeat,
-    repeating-linear-gradient(90deg, var(--marca) 0 6px, transparent 6px 12px) center / 100% 1px no-repeat;
+    linear-gradient(var(--panel-de-texto), var(--panel-de-texto)) center / 128px 100% no-repeat,
+    repeating-linear-gradient(90deg, var(--plata) 0 6px, transparent 6px 12px) center / 100% 1px no-repeat;
   font: 12px / 1.5 system-ui, sans-serif;
   text-align: center;
   text-indent: 0;
@@ -884,7 +1164,7 @@ legend {
 .escrito.editable {
   /* Un espacio al final se tiene que ver mientras se escribe. */
   white-space: pre-wrap;
-  caret-color: var(--marca);
+  caret-color: var(--tinta);
 }
 
 .escrito.editable [data-id]:not(img) {
@@ -902,7 +1182,7 @@ legend {
 /* Dentro de una imagen no cabe un letrero: lleva solo la línea. */
 .escrito img.salto {
   padding-top: 20px;
-  border-top: 1px dashed var(--marca);
+  border-top: 1px dashed var(--plata);
   border-radius: 0;
 }
 
@@ -922,7 +1202,6 @@ legend {
 /* El color no es la única señal: lo desconocido va ondulado y la letra dudosa, subrayada. */
 .escrito .desconocida {
   background: var(--desconocida);
-  color: var(--tinta);
   text-decoration: underline wavy var(--desconocida-linea) 1px;
   text-underline-offset: 4px;
 }
@@ -931,7 +1210,12 @@ legend {
 .escrito .signo,
 .escrito .llamada {
   background: var(--dudosa);
-  color: var(--tinta);
+}
+
+.escrito .signo,
+.escrito .llamada {
+  text-decoration: underline var(--dudosa-linea) 1px;
+  text-underline-offset: 4px;
 }
 
 .escrito .letras u {
@@ -940,7 +1224,7 @@ legend {
 }
 
 .escrito .elevada {
-  color: var(--marca);
+  color: var(--llamada);
   font-family: system-ui, sans-serif;
   font-style: normal;
 }
@@ -950,7 +1234,7 @@ legend {
 }
 
 .escrito .elegida {
-  outline: 3px solid var(--marca);
+  outline: 3px solid var(--foco);
   outline-offset: 1px;
 }
 
@@ -961,7 +1245,7 @@ legend {
   gap: 10px;
   padding: 14px 20px;
   border-top: 1px solid var(--linea);
-  background: var(--panel);
+  background: var(--herramientas);
   font-size: 14px;
 }
 
@@ -1017,10 +1301,39 @@ select {
   min-width: 0;
   font: inherit;
   color: inherit;
-  background: var(--fondo);
+  background-color: var(--campo);
   border: 1px solid var(--linea);
   border-radius: 8px;
   padding: 7px 10px;
+}
+
+/* La lista del sistema es más baja que los botones, y no deja cambiarle el alto. */
+select {
+  appearance: none;
+  padding-right: 28px;
+  text-overflow: ellipsis;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--plata) 50%),
+    linear-gradient(135deg, var(--plata) 50%, transparent 50%);
+  background-position:
+    right 15px center,
+    right 10px center;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+
+select:disabled {
+  color: var(--tinta-apagada);
+}
+
+input:not([type="checkbox"], [type="radio"]):focus,
+select:focus {
+  background-color: var(--campo-activo);
+  border-color: var(--foco);
+}
+
+::placeholder {
+  color: var(--campo-pista);
 }
 
 #palabra {
@@ -1031,7 +1344,8 @@ select {
 }
 
 .sugerencia {
-  border-color: var(--marca);
+  background: var(--plata-tenue);
+  border-color: var(--plata);
   font-size: 16px;
 }
 
@@ -1050,7 +1364,7 @@ select {
   min-height: 0;
   overflow-y: auto;
   padding: 20px 28px 48px;
-  background: var(--panel);
+  background: var(--fondo);
 }
 
 #busqueda {
@@ -1124,7 +1438,7 @@ select {
 }
 
 #paginas .fallo {
-  color: var(--alerta);
+  color: var(--peligro);
 }
 
 /* Búsqueda */
@@ -1164,11 +1478,12 @@ select {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  border-top: 1px solid var(--linea);
+  border-top: 1px solid var(--linea-suave);
 }
 
 #resultados button {
   flex: 1;
+  background: none;
   border: 0;
   text-align: left;
   white-space: normal;
@@ -1177,7 +1492,7 @@ select {
 }
 
 #resultados del {
-  color: var(--alerta);
+  color: var(--peligro);
   margin-right: 4px;
 }
 

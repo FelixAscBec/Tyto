@@ -254,28 +254,38 @@ try {
   comprobar(true, "Lo cambia a un título de nivel 2");
   await capturar("5-editor");
 
-  const verVista = async () => {
-    await pulsar("ver-vista");
-    await insistir("dibujar las páginas del PDF", 30, () =>
-      evaluar(`const fotos = [...document.querySelectorAll("#impresas img")];
+  // La vista previa, en el mismo lugar que las páginas originales.
+  const dibujadas = (lista) =>
+    insistir(`dibujar las páginas del PDF en ${lista}`, 30, () =>
+      evaluar(`const fotos = [...document.querySelectorAll("#${lista} img")];
         return fotos.filter((f) => f.naturalWidth > 0).length > 1`),
     );
-    return evaluar(`return Number(document.getElementById("vista-total").textContent)`);
-  };
-  const sinSalto = await verVista();
-  await pulsar("cerrar-vista");
+  const paginas = () =>
+    evaluar(`return Number(document.querySelector('#lado-derecho [data-visor="total"]').textContent)`);
+  await pulsar("ver-vista");
+  await dibujadas("lado-vista");
+  comprobar(!(await evaluar(`return ${aLaVista("lado-paginas")}`)), "La vista previa toma el lugar de las fotos");
+  const sinSalto = await paginas();
   await evaluar(`const texto = document.getElementById("texto");
     texto.focus();
     getSelection().selectAllChildren(texto.children[2]);
     getSelection().collapseToStart()`);
   await pulsar("salto");
-  await insistir("poner el salto de página", 20, () =>
-    evaluar(`return document.getElementById("texto").children[2].classList.contains("salto")`),
+  await insistir("actualizar sola la vista previa", 30, async () => (await paginas()) > sinSalto);
+  await insistir("señalar el párrafo en su página nueva", 10, () =>
+    evaluar(`const marca = document.querySelector("#lado-vista .aqui").getBoundingClientRect();
+      const lista = document.getElementById("lado-vista").getBoundingClientRect();
+      return marca.top > lista.top && marca.bottom < lista.bottom`),
   );
-  const conSalto = await verVista();
-  comprobar(conSalto > sinSalto, `Un salto de página se ve en la vista previa: de ${sinSalto} páginas a ${conSalto}`);
+  comprobar(true, `Un salto de página se ve al momento: de ${sinSalto} páginas a ${await paginas()}`);
+  await dibujadas("lado-vista");
   await capturar("6-vista-previa");
+  await pulsar("ampliar");
+  await dibujadas("impresas");
+  await capturar("7-ampliada");
   await pulsar("cerrar-vista");
+  await pulsar("ver-original");
+  comprobar(await evaluar(`return ${aLaVista("lado-paginas")}`), "Vuelve a las páginas originales");
   await pulsar("deshacer");
   await insistir("deshacer el salto", 20, () => evaluar(`return !document.querySelector("#texto .salto")`));
 
@@ -303,7 +313,7 @@ try {
     (await campo("interior")) === "18" && (await campo("tamano")) === "12",
     "Vuelve al diseño de la configuración",
   );
-  await capturar("7-exportar");
+  await capturar("8-exportar");
 } catch (error) {
   await capturar("fallo").catch(() => {});
   console.error(error);

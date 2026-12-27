@@ -27,7 +27,8 @@ Todo ocurre en tu equipo: no sube nada a internet. Funciona en Windows, macOS y 
 - Pausa y reanuda la lectura, y permite agregar páginas después.
 - Exporta en EPUB y en PDF con capítulos, índice, portada, imágenes y notas enlazadas.
 - En el PDF eliges el tamaño de la página, los márgenes, la letra y qué lleva cada página.
-- Muestra una vista previa del PDF, página por página, antes de guardarlo.
+- Alterna las páginas originales con una vista previa del PDF, al lado del texto. Se actualiza mientras
+  editas y señala el párrafo del cursor.
 - Antes de exportar, avisa de las dudas sin revisar y de las páginas que faltan.
 
 En cinco fotos reales de celular se equivocó en 0.20 % de las letras. Un libro de 142 páginas tarda 7
@@ -81,7 +82,8 @@ El historial para deshacer dura mientras el libro está abierto; las correccione
 - **Revisar** recorre las dudas de una en una, con el recorte de la foto y sus sugerencias.
 - **Editar** abre el texto para escribir en él. Enter corta un párrafo y Retroceso, al principio, lo une
   con el anterior. Los botones cambian los párrafos seleccionados, o el del cursor.
-- **Vista previa** muestra las páginas del PDF, y empieza por la del cursor.
+- A la derecha, **Original** muestra las páginas que subiste y **Vista previa**, las del PDF como van a
+  salir. **Ampliar** las abre en grande, de dos en dos.
 
 Todo se guarda solo. Lo que agregas no se marca como duda, y lo que no tocas conserva las suyas.
 

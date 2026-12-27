@@ -17,6 +17,8 @@ pub struct Configuracion {
     pub al_abrir: Modo,
     /// Si un libro nuevo se empieza a leer sin esperar a que se pida.
     pub leer_al_agregar: bool,
+    /// Las llamadas de las notas como un número elevado, «musas¹⁴», y no entre paréntesis.
+    pub llamadas_elevadas: bool,
 }
 
 impl Default for Configuracion {
@@ -28,6 +30,7 @@ impl Default for Configuracion {
             letra: 18,
             al_abrir: Modo::default(),
             leer_al_agregar: true,
+            llamadas_elevadas: true,
         }
     }
 }

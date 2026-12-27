@@ -19,7 +19,8 @@ Todo ocurre en tu equipo: no sube nada a internet. Funciona en Windows, macOS y 
 - Cuenta las dudas que faltan y las que ya resolviste.
 - Tiene un editor para escribir, cortar, unir y mover párrafos, y darles tipo, posición, sangría,
   negritas, cursivas y saltos de página.
-- Guarda las notas al pie en su propio apartado, separadas del texto.
+- Guarda las notas al pie en su propio apartado, y pone sus llamadas como números elevados: «musas (14)»
+  queda como «musas¹⁴».
 - Reemplaza las imágenes de la foto por otras.
 - Busca y reemplaza en todo el libro, mostrando cada cambio antes de hacerlo.
 - Empieza desde un PDF o desde fotos JPG, PNG, WebP o HEIC, que se ordenan antes de leer.
@@ -44,6 +45,10 @@ minutos en una Mac M1 Pro. Las mediciones están en [fase0/README.md](fase0/READ
   toca una de sus palabras y elige qué es. Igual se marca una nota o un pie de foto.
 - Las notas salen juntas al final del libro, separadas por capítulo, o al pie de su página. El número
   en el texto lleva a su nota, y la nota de vuelta. Si Tyto no encuentra ese número, lo avisa.
+- Las llamadas pierden los paréntesis solas, aunque se hayan leído mal: «(a4)» o «()» toman el número
+  de su nota. Lo demás que vaya entre paréntesis es del autor y no se toca. Si una parece llamada y no
+  se sabe de cuál nota, se marca como duda: escribe su número entre paréntesis y se eleva. Se puede
+  apagar en **Configuración**.
 - Las imágenes salen como están en la foto. Al tocar una se puede reemplazar, describir, cambiar de
   tamaño o quitar.
 - El margen interior del PDF es el del lomo: cambia de lado en cada página, para imprimirlo por los dos
@@ -58,7 +63,7 @@ minutos en una Mac M1 Pro. Las mediciones están en [fase0/README.md](fase0/READ
 El botón **Configuración** de la biblioteca guarda lo que vale para todos los libros:
 
 - La apariencia clara u oscura, el tamaño del texto en la ventana, si un libro se abre para revisarlo o
-  para editarlo, y si se empieza a leer en cuanto se agrega.
+  para editarlo, si se empieza a leer en cuanto se agrega y si las llamadas de las notas se elevan.
 - El formato y el lugar de las notas al exportar.
 - El diseño del PDF: tamaño de página, márgenes, letra, renglones, párrafos, índice, encabezados,
   números de página y si los capítulos empiezan en página derecha.

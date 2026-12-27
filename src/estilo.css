@@ -920,6 +920,12 @@ legend {
   text-underline-offset: 4px;
 }
 
+.escrito .elevada {
+  color: var(--marca);
+  font-family: system-ui, sans-serif;
+  font-style: normal;
+}
+
 .escrito .elegida {
   outline: 3px solid var(--marca);
   outline-offset: 1px;

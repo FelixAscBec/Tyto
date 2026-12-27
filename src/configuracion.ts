@@ -12,6 +12,7 @@ const campo = <T extends HTMLElement>(nombre: string) =>
   formulario.elements.namedItem(nombre) as unknown as T;
 const lista = (nombre: string) => campo<HTMLSelectElement>(nombre);
 const leerAlAgregar = campo<HTMLInputElement>("leer_al_agregar");
+const llamadasElevadas = campo<HTMLInputElement>("llamadas_elevadas");
 
 let actual: Configuracion | null = null;
 const alCambiar: ((configuracion: Configuracion) => void)[] = [];
@@ -34,6 +35,7 @@ function poner(elegida: Configuracion) {
   lista("letra_en_pantalla").value = String(elegida.letra);
   lista("al_abrir").value = elegida.al_abrir;
   leerAlAgregar.checked = elegida.leer_al_agregar;
+  llamadasElevadas.checked = elegida.llamadas_elevadas;
   lista("formato").value = elegida.formato;
   lista("notas").value = elegida.exportar.notas_al_final ? "final" : "pie";
   diseno.poner(elegida.exportar);
@@ -45,6 +47,7 @@ const leer = () =>
     letra: Number(lista("letra_en_pantalla").value),
     al_abrir: lista("al_abrir").value,
     leer_al_agregar: leerAlAgregar.checked,
+    llamadas_elevadas: llamadasElevadas.checked,
     formato: lista("formato").value,
     exportar: {
       ...diseno.leer(),

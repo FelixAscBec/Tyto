@@ -519,6 +519,11 @@ pub fn configurar(
         .guardar_configuracion(nueva)
         .map_err(explicar)?;
     vestir(&app, guardada.apariencia);
+    if abrir(&estado.libro).is_some() {
+        estado
+            .con_el_libro(|libro| libro.poner_llamadas_elevadas(guardada.llamadas_elevadas))
+            .map_err(explicar)?;
+    }
     Ok(guardada)
 }
 

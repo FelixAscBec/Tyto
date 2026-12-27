@@ -562,12 +562,16 @@ function crearPalabra({ id, texto, duda, enfasis }: Palabra): HTMLElement {
   if (duda) elemento.classList.add("duda", duda.clase);
   if (enfasis.cursiva) elemento.classList.add("cursiva");
   if (enfasis.negrita) elemento.classList.add("negrita");
-  if (duda?.clase === "letras") {
-    [...texto].forEach((letra, i) => {
-      elemento.append(duda.letras.includes(i) ? crear("u", {}, letra) : letra);
-    });
-  } else {
-    elemento.textContent = texto;
+  const dudosas = duda?.clase === "letras" ? duda.letras : [];
+  let i = 0;
+  // La llamada de una nota va aparte: en muchas letras, sus cifras no son todas del mismo tamaño.
+  for (const tramo of texto.split(/([⁰¹²³⁴-⁹]+)/)) {
+    const letras = [...tramo].map((letra) =>
+      dudosas.includes(i++) ? crear("u", {}, letra) : letra,
+    );
+    if (/^[⁰¹²³⁴-⁹]/.test(tramo)) elemento.append(crear("span", { className: "elevada" }, ...letras));
+    else elemento.append(...letras);
   }
+  elemento.normalize();
   return elemento;
 }

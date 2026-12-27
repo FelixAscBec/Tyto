@@ -181,6 +181,8 @@ export type Configuracion = {
   letra: number;
   al_abrir: "revisar" | "editar";
   leer_al_agregar: boolean;
+  /** Las llamadas de las notas como un número elevado, y no entre paréntesis. */
+  llamadas_elevadas: boolean;
 };
 
 /** Qué PDF se quiere ver. Lo que es `null` va como está guardado. */

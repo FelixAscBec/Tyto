@@ -167,7 +167,9 @@ impl LibroAbierto {
     ) -> Result<Self> {
         let (guardado, ficha, carpeta, imagenes) = {
             let biblioteca = abrir(&biblioteca);
-            let guardado = biblioteca.retomar(id)?;
+            let mut guardado = biblioteca.retomar(id)?;
+            let elevadas = biblioteca.configuracion()?.llamadas_elevadas;
+            guardado.revision.poner_llamadas_elevadas(elevadas);
             let carpeta = biblioteca.carpeta_de(id).join("hojas");
             let imagenes = biblioteca.carpeta_de_imagenes(id);
             (guardado, biblioteca.ficha(id)?, carpeta, imagenes)
@@ -204,7 +206,7 @@ impl LibroAbierto {
                 .send(Aviso::PaginaFallida { pagina, mensaje })?;
         }
         abierto.contar_dudas_del_ocr();
-        abierto.mostrar(false)?;
+        abierto.elevar_y_mostrar()?;
         abierto.guardar_cubierta()?;
         abierto.avisos.send(Aviso::Retomado {
             ficha,
@@ -229,8 +231,25 @@ impl LibroAbierto {
             self.poner_hoja(pagina, self.foto_de_la_hoja(desde + i), leida)?;
         }
         self.contar_dudas_del_ocr();
-        self.mostrar(false)?;
+        self.elevar_y_mostrar()?;
         abrir(&self.biblioteca).guardar_dudas(self.id, contar_dudas(&self.vista))
+    }
+
+    /// Cambia cómo van las llamadas de las notas. Las que ya se elevaron se quedan así.
+    pub fn poner_llamadas_elevadas(&mut self, si: bool) -> Result<()> {
+        self.revision.poner_llamadas_elevadas(si);
+        self.elevar_y_mostrar()
+    }
+
+    /// Eleva las llamadas de las notas que falten, y muestra lo que haya cambiado.
+    fn elevar_y_mostrar(&mut self) -> Result<()> {
+        let vista = self.revision.ver(self.libro.parrafos(), &self.diccionario);
+        let cambios = self.revision.elevar_llamadas(&vista);
+        self.mostrar(false)?;
+        if cambios.palabras.is_empty() {
+            return Ok(());
+        }
+        abrir(&self.biblioteca).guardar_revision(self.id, &cambios, contar_dudas(&self.vista))
     }
 
     pub fn agregar_fallo(&mut self, pagina: usize, mensaje: String) -> Result<()> {

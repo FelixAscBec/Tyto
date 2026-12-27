@@ -195,6 +195,8 @@ function ponerMotivo({ id, duda }: Palabra) {
     motivo.textContent = `${recorte}. Saldrá ${cual}. Si la describes, también servirá a quien no puede verla.`;
   } else if (detalle?.original) {
     motivo.textContent = `El OCR leyó «${detalle.original}».`;
+  } else if (duda && /^[^\p{L}\d(]*\([^)]{0,3}\)[^\p{L}\d]*$/u.test(texto.palabra(id)?.texto ?? "")) {
+    motivo.textContent = "Parece la llamada de una nota. Escribe su número entre paréntesis, como (14).";
   } else if (duda?.clase === "desconocida") {
     motivo.textContent = "No está en el diccionario.";
   } else if (duda?.clase === "letras") {

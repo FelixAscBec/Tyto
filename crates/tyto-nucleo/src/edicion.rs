@@ -3,6 +3,7 @@
 //! De aquí salen el EPUB y el PDF, así que los dos dicen lo mismo.
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -10,8 +11,12 @@ use serde::{Deserialize, Serialize};
 use crate::disposicion::{Tipo, es_cifra};
 use crate::dudas::sin_puntuacion;
 use crate::formato::{AjustesDeExportar, Alineacion, Enfasis, Estilo};
+use crate::llamadas::{Leido, completar, es_elevada};
 use crate::parrafos::{IdPalabra, cifra};
 use crate::revision::{PalabraRevisada, ParrafoRevisado};
+
+/// Con tantas notas que empiezan «(14)», un «(a9)» al empezar también es un número.
+const NOTAS_CON_PARENTESIS: usize = 3;
 
 /// Una portada fotografiada tiene título, autor y poco más.
 const PALABRAS_DE_UNA_PORTADA: usize = 40;
@@ -174,7 +179,7 @@ impl Capitulo {
     }
 }
 
-/// Lo que dicen los trozos, sin las notas.
+/// Lo que dicen los trozos, sin las notas ni sus números.
 pub fn sin_notas(trozos: &[Trozo]) -> String {
     trozos
         .iter()
@@ -182,6 +187,8 @@ pub fn sin_notas(trozos: &[Trozo]) -> String {
             Trozo::Texto(letras) => Some(letras.texto.as_str()),
             Trozo::Nota { .. } => None,
         })
+        .flat_map(str::chars)
+        .filter(|c| !es_elevada(*c))
         .collect()
 }
 
@@ -463,24 +470,33 @@ fn numerar(capitulo: &mut Capitulo, numero: &mut usize) {
 }
 
 /// Las notas del libro y las palabras que las llaman.
-struct Notas {
+pub(crate) struct Notas {
     notas: Vec<Pendiente>,
 }
 
-struct Pendiente {
+pub(crate) struct Pendiente {
     /// Párrafo donde empieza.
-    parrafo: usize,
-    nota: Nota,
+    pub parrafo: usize,
+    pub nota: Nota,
     /// Párrafo y palabra que la llaman.
-    llamada: Option<(usize, usize)>,
+    pub llamada: Option<(usize, usize)>,
+    /// Cuánto de su texto es su número, aunque no se haya entendido. Es 0 si no tiene.
+    pub quitar: usize,
+    /// Lo que se leyó de su número.
+    cifras: String,
 }
 
 /// Una palabra que puede llamar a una nota: «musas (14),» o «musas¹⁴,».
 struct Candidata {
     parrafo: usize,
     palabra: usize,
+    /// En qué páginas está. Son dos si venía cortada con guion.
+    paginas: Vec<usize>,
     /// `None` si no se entiende lo que hay entre paréntesis: el OCR lee «(a4)», «(I)» o «()».
     clave: Option<String>,
+    /// Entre los paréntesis hay letras que no son una palabra: «(rz)» pudo ser «(12)». Solo es una
+    /// llamada si a una nota le falta la suya.
+    solo_si_falta: bool,
 }
 
 impl Candidata {
@@ -493,22 +509,43 @@ impl Candidata {
 }
 
 impl Notas {
-    fn buscar(vista: &[Cow<ParrafoRevisado>]) -> Self {
+    pub fn iter(&self) -> impl Iterator<Item = &Pendiente> {
+        self.notas.iter()
+    }
+
+    pub fn buscar(vista: &[Cow<ParrafoRevisado>]) -> Self {
         let mut notas: Vec<Pendiente> = Vec::new();
+        let con_parentesis = vista
+            .iter()
+            .filter(|p| p.tipo == Tipo::Nota)
+            .filter(|p| en_parentesis(&p.texto()).is_some_and(|(n, _)| clave(n).is_some()))
+            .count()
+            >= NOTAS_CON_PARENTESIS;
         for (i, parrafo) in vista.iter().enumerate() {
             if parrafo.tipo != Tipo::Nota {
                 continue;
             }
             let texto = parrafo.texto();
-            match (separar_llamada(&texto), notas.last_mut()) {
-                (Some((llamada, resto)), _) => notas.push(Pendiente {
+            // «(a9) Véase» empieza una nota aunque no se sepa cuál, si las demás van así.
+            let sin_entender = || {
+                let (dentro, resto) = en_parentesis(&texto).filter(|_| con_parentesis)?;
+                let cifras = dentro.chars().filter(|c| es_cifra(*c)).collect();
+                Some((String::new(), cifras, resto))
+            };
+            let empieza = separar_llamada(&texto)
+                .map(|(llamada, resto)| (llamada.clone(), llamada, resto))
+                .or_else(sin_entender);
+            match (empieza, notas.last_mut()) {
+                (Some((llamada, cifras, resto)), _) => notas.push(Pendiente {
                     parrafo: i,
                     nota: Nota {
                         numero: 0,
                         llamada,
-                        parrafos: vec![letras_de(parrafo, texto.len() - resto.len())],
+                        parrafos: vec![letras_de(parrafo, 0)],
                     },
                     llamada: None,
+                    quitar: texto.len() - resto.len(),
+                    cifras,
                 }),
                 // Un párrafo sin número sigue la nota que va justo antes.
                 (None, Some(anterior))
@@ -526,19 +563,28 @@ impl Notas {
                         parrafos: vec![letras_de(parrafo, 0)],
                     },
                     llamada: None,
+                    quitar: 0,
+                    cifras: String::new(),
                 }),
             }
         }
         corregir_numeros(&mut notas);
-        let paginas = vista.iter().map(|p| p.lugar.pagina).max().unwrap_or(0);
-        for pagina in 0..=paginas {
-            let mut de_la_pagina: Vec<&mut Pendiente> = notas
-                .iter_mut()
-                .filter(|n| vista[n.parrafo].lugar.pagina == pagina)
+        let mut por_pagina: BTreeMap<usize, Vec<&mut Pendiente>> = BTreeMap::new();
+        for nota in &mut notas {
+            let pagina = vista[nota.parrafo].lugar.pagina;
+            por_pagina.entry(pagina).or_default().push(nota);
+        }
+        let candidatas = candidatas(vista);
+        for (pagina, mut notas) in por_pagina {
+            let de_la_pagina: Vec<&Candidata> = candidatas
+                .iter()
+                .filter(|c| c.paginas.contains(&pagina))
                 .collect();
-            if !de_la_pagina.is_empty() {
-                emparejar(&mut de_la_pagina, &candidatas(vista, pagina));
-            }
+            emparejar(&mut notas, &de_la_pagina);
+        }
+        // Un número que no se entendió se deja a la vista, para que alguien lo corrija.
+        for nota in notas.iter_mut().filter(|n| !n.nota.llamada.is_empty()) {
+            nota.nota.parrafos[0] = letras_de(&vista[nota.parrafo], nota.quitar);
         }
         Self { notas }
     }
@@ -573,21 +619,36 @@ impl Notas {
     }
 }
 
-/// Entre la 2 y la 4 va la 3, aunque el OCR haya leído un 8.
+/// Entre la 2 y la 4 va la 3, aunque el OCR haya leído un 8 o no haya entendido nada.
 fn corregir_numeros(notas: &mut [Pendiente]) {
-    let mut numeros: Vec<Option<u32>> = notas.iter().map(|n| n.nota.llamada.parse().ok()).collect();
-    for i in 1..numeros.len().saturating_sub(1) {
-        if let (Some(antes), Some(despues)) = (numeros[i - 1], numeros[i + 1])
-            && despues == antes + 2
-        {
-            numeros[i] = Some(antes + 1);
-            notas[i].nota.llamada = (antes + 1).to_string();
+    // Las que van con asterisco o sin número no cuentan.
+    let (mut numeradas, mut serie): (Vec<&mut Pendiente>, Vec<Leido>) = notas
+        .iter_mut()
+        .filter(|n| n.quitar > 0)
+        .filter_map(|nota| {
+            let numero = nota.nota.llamada.parse().ok();
+            let cifras = nota.cifras.clone();
+            let entra = numero.is_some() || nota.nota.llamada.is_empty();
+            entra.then_some((
+                nota,
+                Leido {
+                    numero,
+                    cifras,
+                    seguro: false,
+                },
+            ))
+        })
+        .unzip();
+    completar(&mut serie);
+    for (nota, leido) in numeradas.iter_mut().zip(serie) {
+        if let Some(numero) = leido.numero {
+            nota.nota.llamada = numero.to_string();
         }
     }
 }
 
 /// Le busca a cada nota de la página su llamada, en el mismo orden en que van las dos.
-fn emparejar(notas: &mut [&mut Pendiente], candidatas: &[Candidata]) {
+fn emparejar(notas: &mut [&mut Pendiente], candidatas: &[&Candidata]) {
     let mut desde = 0;
     let mut lugares: Vec<Option<usize>> = Vec::new();
     for nota in notas.iter() {
@@ -613,16 +674,19 @@ fn emparejar(notas: &mut [&mut Pendiente], candidatas: &[Candidata]) {
             .and_then(|k| lugares[k])
             .map_or(0, |k| k + 1);
         let hasta = lugares.get(i + faltan).copied().flatten();
-        let libres = || desde..hasta.unwrap_or(candidatas.len());
-        // Primero las que no se entienden. Un número distinto puede ser de otra cosa.
-        let raras: Vec<usize> = libres()
-            .filter(|&k| candidatas[k].clave.is_none())
-            .collect();
-        let elegidas = match raras.len() == faltan {
-            true => raras,
-            false => libres().collect(),
+        let libres = |sirve: fn(&Candidata) -> bool| -> Vec<usize> {
+            (desde..hasta.unwrap_or(candidatas.len()))
+                .filter(|&k| sirve(candidatas[k]))
+                .collect()
         };
-        if elegidas.len() == faltan {
+        // Primero las que no se entienden. Un número distinto puede ser de otra cosa.
+        let elegidas = [
+            libres(|c| c.clave.is_none() && !c.solo_si_falta),
+            libres(|c| !c.solo_si_falta),
+            libres(|c| c.clave.is_none()),
+            libres(|c| c.solo_si_falta),
+        ];
+        if let Some(elegidas) = elegidas.into_iter().find(|e| e.len() == faltan) {
             for (nota, k) in (i..).zip(elegidas) {
                 if candidatas[k].puede_ser(&notas[nota].nota.llamada) {
                     lugares[nota] = Some(k);
@@ -632,51 +696,78 @@ fn emparejar(notas: &mut [&mut Pendiente], candidatas: &[Candidata]) {
         i += faltan;
     }
     for (nota, lugar) in notas.iter_mut().zip(lugares) {
-        nota.llamada = lugar.map(|k| (candidatas[k].parrafo, candidatas[k].palabra));
+        let Some(candidata) = lugar.map(|k| candidatas[k]) else {
+            continue;
+        };
+        nota.llamada = Some((candidata.parrafo, candidata.palabra));
+        // Si la que se leyó mal fue la nota, su número es el de la llamada.
+        if let (true, Some(clave)) = (nota.nota.llamada.is_empty(), &candidata.clave) {
+            nota.nota.llamada.clone_from(clave);
+        }
     }
 }
 
-fn candidatas(vista: &[Cow<ParrafoRevisado>], pagina: usize) -> Vec<Candidata> {
+fn candidatas(vista: &[Cow<ParrafoRevisado>]) -> Vec<Candidata> {
     vista
         .iter()
         .enumerate()
         .filter(|(_, p)| p.tipo != Tipo::Nota && !p.tipo.es_recorte())
         .flat_map(|(i, p)| p.palabras.iter().enumerate().map(move |(k, w)| (i, k, w)))
-        .filter(|(_, _, palabra)| palabra.lugares.iter().any(|l| l.pagina == pagina))
         .filter_map(|(parrafo, palabra, w)| {
+            let partes = partir(&w.texto);
+            // Que sea una duda dice que no es una palabra: «(oh)» no se toca.
+            let solo_si_falta = partes.is_none() && w.duda.is_some() && dos_letras(&w.texto);
+            if partes.is_none() && !solo_si_falta {
+                return None;
+            }
             Some(Candidata {
                 parrafo,
                 palabra,
-                clave: partir(&w.texto)?.clave,
+                clave: partes.and_then(|partes| partes.clave),
+                solo_si_falta,
+                paginas: w.lugares.iter().map(|l| l.pagina).collect(),
             })
         })
         .collect()
 }
 
-struct Partes<'a> {
-    antes: &'a str,
-    clave: Option<String>,
-    despues: &'a str,
+pub(crate) struct Partes<'a> {
+    pub antes: &'a str,
+    /// `None` si no se entiende.
+    pub clave: Option<String>,
+    pub despues: &'a str,
 }
 
 /// Parte «musas(14),» en «musas», «14» y «,». Devuelve `None` si no puede ser una llamada.
-fn partir(palabra: &str) -> Option<Partes<'_>> {
+pub(crate) fn partir(palabra: &str) -> Option<Partes<'_>> {
     // Entre paréntesis, la llamada puede ir sola o pegada a la palabra.
     if let Some(abre) = palabra.rfind('(')
         && let Some(cierra) = palabra[abre..].find(')').map(|k| abre + k)
     {
         let dentro = &palabra[abre + 1..cierra];
         let despues = &palabra[cierra + 1..];
-        if dentro.chars().count() <= 3 && !despues.contains(char::is_alphanumeric) {
+        let clave = clave(dentro);
+        if dentro.chars().count() <= 3
+            && !despues.contains(char::is_alphanumeric)
+            && (clave.is_some() || parece_numero(dentro))
+        {
             return Some(Partes {
                 antes: &palabra[..abre],
-                clave: clave(dentro),
+                clave,
                 despues,
             });
         }
     }
     // Sin paréntesis tiene que ir pegada a una palabra: «humor.1» sí, «1957» y «3,14» no.
     let fin = palabra.trim_end_matches(|c: char| ".,;:»”\"’)]!?…".contains(c));
+    let sin_elevar = fin.trim_end_matches(es_elevada);
+    if sin_elevar.len() < fin.len() {
+        return Some(Partes {
+            antes: sin_elevar,
+            clave: clave(&fin[sin_elevar.len()..]),
+            despues: &palabra[fin.len()..],
+        });
+    }
     let asteriscos = fin.trim_end_matches('*');
     let antes = if asteriscos.len() < fin.len() {
         asteriscos
@@ -684,9 +775,9 @@ fn partir(palabra: &str) -> Option<Partes<'_>> {
         fin.trim_end_matches(es_cifra)
     };
     let llamada = &fin[antes.len()..];
-    let elevada = llamada.chars().all(|c| !c.is_ascii_digit());
+    let asterisco = llamada.chars().all(|c| c == '*');
     let pegada = sin_puntuacion(antes).ends_with(char::is_alphabetic);
-    let sola = antes.is_empty() && elevada;
+    let sola = antes.is_empty() && asterisco;
     ((1..=3).contains(&llamada.chars().count()) && (pegada || sola)).then(|| Partes {
         antes,
         clave: clave(llamada),
@@ -694,8 +785,33 @@ fn partir(palabra: &str) -> Option<Partes<'_>> {
     })
 }
 
+/// Si lo que hay entre paréntesis pudo ser un número: «(a4)», «(I)» o «()». «(sic)» no.
+fn parece_numero(dentro: &str) -> bool {
+    dentro.contains(es_cifra) || dentro.chars().all(|c| "lIi|!Oo".contains(c))
+}
+
+/// Una o dos letras entre paréntesis, solas en su palabra.
+fn dos_letras(palabra: &str) -> bool {
+    let limpia = palabra.trim_end_matches(['.', ',', ';', ':']);
+    limpia.starts_with('(') && en_parentesis(limpia).is_some_and(|(d, _)| d.chars().count() <= 2)
+}
+
+/// Lo que va entre paréntesis al principio, si es tan corto como un número, y lo que sigue.
+fn en_parentesis(texto: &str) -> Option<(&str, &str)> {
+    let (dentro, resto) = texto.strip_prefix(['(', '['])?.split_once([')', ']'])?;
+    let resto = resto.trim_start_matches(['.', '-', '—', '–', ':']);
+    let corto = dentro.chars().count() <= 3 && !dentro.contains(char::is_whitespace);
+    corto.then_some((dentro, resto.trim_start()))
+}
+
 /// «(14) Las Musas» es la nota 14 y dice «Las Musas».
-fn separar_llamada(texto: &str) -> Option<(String, &str)> {
+pub(crate) fn separar_llamada(texto: &str) -> Option<(String, &str)> {
+    if let Some((dentro, sigue)) = en_parentesis(texto)
+        && let Some(clave) = clave(dentro)
+        && !sigue.is_empty()
+    {
+        return Some((clave, sigue));
+    }
     let sin_abrir = texto.trim_start_matches(['(', '[']);
     let resto = sin_abrir.trim_start_matches(|c| es_cifra(c) || c == '*');
     let clave = clave(&sin_abrir[..sin_abrir.len() - resto.len()])?;

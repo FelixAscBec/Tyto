@@ -5,6 +5,7 @@ use std::path::Path;
 use anyhow::{Context, Result, anyhow};
 use spellbook::Dictionary;
 
+use crate::llamadas::es_elevada;
 use crate::ocr::{Palabra, Renglon};
 
 /// Umbrales elegidos en la fase 0. Ver `README.md`.
@@ -81,9 +82,9 @@ fn es_romano(palabra: &str) -> bool {
     !palabra.is_empty() && resto.is_empty()
 }
 
-/// Quita comillas, rayas y puntos de las orillas.
+/// Quita comillas, rayas y puntos de las orillas, y la llamada de una nota: «musas¹⁴,» es «musas».
 pub fn sin_puntuacion(palabra: &str) -> &str {
-    palabra.trim_matches(|c: char| !c.is_alphanumeric())
+    palabra.trim_matches(|c: char| !c.is_alphanumeric() || es_elevada(c))
 }
 
 /// Palabras de la página en orden, con la forma que hay que buscar en el diccionario.

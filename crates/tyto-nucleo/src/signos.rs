@@ -4,6 +4,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::llamadas::es_elevada;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Signo {
@@ -87,7 +89,7 @@ fn proponer_exclamaciones(palabras: &[&str], rayas: &[Option<Propuesta>]) -> Vec
             encontradas
                 .push(confundida.unwrap_or_else(|| (inicio, abrir_al_principio(texto(inicio)))));
         }
-        let fin = palabra.trim_end_matches(['»', '”', '"', ')', '—', '-']);
+        let fin = palabra.trim_end_matches(|c| "»”\")—-".contains(c) || es_elevada(c));
         if palabra.contains('!') || fin.ends_with(['.', '?', '…', ':']) {
             inicio = i + 1;
             abierta = false;

@@ -209,6 +209,10 @@ try {
   comprobar(avance === "2 páginas", `Lee las páginas: «${avance}»`);
   const texto = await evaluar(`return document.getElementById("texto").textContent`);
   comprobar(texto.includes("olía a barniz y a lluvia vieja"), "El texto es el de la foto");
+  comprobar(
+    texto.includes("humor.¹") && (await evaluar(`return document.getElementById("notas").textContent`)).startsWith("¹ "),
+    "Pone la llamada de la nota como un número elevado",
+  );
   const letra = await evaluar(`return getComputedStyle(document.getElementById("texto")).fontSize`);
   comprobar(letra === "21px", "El texto se ve del tamaño que se eligió");
   await insistir("mostrar las fotos de las páginas", 20, () =>

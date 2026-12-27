@@ -449,6 +449,7 @@ legend {
 }
 
 #impresas figure {
+  position: relative;
   background: #ffffff;
   box-shadow: 0 1px 6px rgb(0 0 0 / 28%);
 }
@@ -459,9 +460,13 @@ legend {
   height: 100%;
 }
 
-/* El doblez entre dos páginas. */
-#impresas.dobles figure:nth-child(even) {
-  border-right: 1px solid #d5d1dd;
+/* El doblez entre dos páginas. Va encima: un borde encogería la página un píxel, y se vería borrosa. */
+#impresas.dobles figure:nth-child(even)::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 1px;
+  background: #d5d1dd;
 }
 
 /* Exportar */

@@ -13,7 +13,7 @@ use crate::disposicion::Tipo;
 use crate::dudas::{Diccionario, LETRA_DUDOSA, LETRA_OMITIDA, SEGURA, sin_puntuacion};
 use crate::escritura::repartir;
 use crate::formato::{CambioDeEstilo, Enfasis, Estilo};
-use crate::llamadas::{elevar_lo_escrito, es_elevada, por_elevar, sin_entender};
+use crate::llamadas::{elevar_lo_escrito, es_elevada, por_elevar, sin_nota, termina_en_llamada};
 use crate::ocr::Letra;
 use crate::parrafos::{IdPalabra, Lugar, Parrafo, cifra};
 use crate::signos::{Propuesta, Signo, proponer};
@@ -44,6 +44,9 @@ pub struct PalabraRevisada {
     /// Una palabra agregada está donde la que tiene antes.
     pub lugares: Vec<Lugar>,
     pub duda: Option<Duda>,
+    /// Si ya no es solo lo que leyó el OCR.
+    pub escrita: bool,
+    pub llamada: DeQuien,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -55,6 +58,8 @@ pub enum Duda {
     Letras { letras: Vec<usize> },
     /// Parece faltar un signo que el OCR confunde.
     Signo(Propuesta),
+    /// Parece la llamada de una nota, y no se sabe de cuál.
+    Llamada,
 }
 
 impl ParrafoRevisado {
@@ -135,6 +140,9 @@ pub enum Accion {
         consulta: Consulta,
         elegidas: Vec<usize>,
     },
+    /// No cambia nada, pero después se numeran las notas. Mientras alguien escribe no se puede:
+    /// se le movería el texto.
+    NumerarNotas,
     Deshacer,
     Rehacer,
 }
@@ -172,8 +180,22 @@ pub struct Correccion {
     pub enfasis: Enfasis,
     /// El archivo que reemplaza a la imagen de la foto.
     pub imagen: Option<String>,
+    pub llamada: DeQuien,
     /// Si la palabra no estaba en la foto, detrás de cuál va.
     pub despues_de: Option<IdPalabra>,
+}
+
+/// Quién decidió si una palabra lleva la llamada de una nota.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeQuien {
+    /// Está o no está, como en la foto.
+    #[default]
+    DelLibro,
+    /// La puso Tyto, porque la nota explica esta palabra.
+    Puesta,
+    /// Alguien la quitó, y no se vuelve a poner.
+    Quitada,
 }
 
 /// Cómo quedó lo que tocó una acción. `None` es que la palabra volvió a como la leyó el OCR.
@@ -234,17 +256,19 @@ impl Revision {
         self.eleva = si;
     }
 
-    /// Eleva las llamadas de las notas que falten, y devuelve lo que hay que guardar. `vista` es el
-    /// libro como lo devolvió [`Revision::ver`].
-    pub fn elevar_llamadas(&mut self, vista: &[ParrafoRevisado]) -> Guardable {
+    /// Numera las notas de corrido y pone sus llamadas elevadas. Devuelve lo que hay que guardar.
+    /// `vista` es el libro como lo devolvió [`Revision::ver`].
+    pub fn numerar_notas(&mut self, vista: &[ParrafoRevisado]) -> Guardable {
         if !self.eleva {
             return Guardable::default();
         }
-        let revisada = |id| self.correcciones.get(&id).is_some_and(|c| c.revisada);
         let mut cambios = Cambios::nuevos(self);
-        for (id, texto) in por_elevar(vista, revisada) {
+        for cambio in por_elevar(vista) {
             // Nadie la revisó: si tenía una duda, la sigue teniendo.
-            cambios.de(id).texto = Some(texto);
+            let correccion = cambios.de(cambio.id);
+            correccion.texto = Some(cambio.texto);
+            correccion.revisada &= !cambio.dudar;
+            correccion.llamada = cambio.llamada;
         }
         let paso = cambios.paso();
         if paso.vacio() {
@@ -252,11 +276,16 @@ impl Revision {
         }
         let inverso = self.intercambiar(paso);
         let cambios = self.guardable(&inverso);
-        // Es parte de la lectura, no algo que alguien hizo. Pero si ya hay algo que deshacer, tiene que
-        // deshacerse antes: puede ser de las mismas palabras.
-        if self.se_puede_deshacer() || self.se_puede_rehacer() {
-            self.hechos.push(inverso);
-            self.deshechos.clear();
+        // No es algo que alguien haya hecho: se deshace junto con lo último que sí hizo.
+        match self.hechos.last_mut() {
+            Some(ultimo) => {
+                let suyas: HashSet<IdPalabra> = ultimo.palabras.iter().map(|(id, _)| *id).collect();
+                let nuevas = inverso.palabras.into_iter();
+                ultimo
+                    .palabras
+                    .extend(nuevas.filter(|(id, _)| !suyas.contains(id)));
+            }
+            None => self.deshechos.clear(),
         }
         cambios
     }
@@ -292,7 +321,7 @@ impl Revision {
             veces.get(&clave(&palabra.texto)) >= Some(&REPETICIONES_DE_UN_NOMBRE)
                 && palabra.letras.iter().all(|l| l.confianza >= SEGURA)
         };
-        armados
+        let mut vista: Vec<ParrafoRevisado> = armados
             .iter()
             .map(|armado| {
                 let textos: Vec<&str> = armado.palabras.iter().map(|p| p.texto.as_str()).collect();
@@ -310,8 +339,7 @@ impl Revision {
                         } else {
                             // Con el signo puesto, «iMamá!» ya es una palabra conocida.
                             let corregida = propuesta.as_ref().map_or(&palabra.texto, |p| &p.texto);
-                            let llamada = self.eleva && sin_entender(corregida);
-                            if llamada || !conocida(corregida) && !es_nombre(palabra) {
+                            if !conocida(corregida) && !es_nombre(palabra) {
                                 Some(Duda::Desconocida)
                             } else if let Some(propuesta) = propuesta {
                                 Some(Duda::Signo(propuesta))
@@ -326,6 +354,8 @@ impl Revision {
                             enfasis: correccion.map(|c| c.enfasis).unwrap_or_default(),
                             lugares: palabra.lugares.to_vec(),
                             duda,
+                            escrita: correccion.is_some_and(|c| c.texto.is_some()),
+                            llamada: correccion.map(|c| c.llamada).unwrap_or_default(),
                         }
                     })
                     .collect();
@@ -342,7 +372,17 @@ impl Revision {
                     unidos: armado.unidos.clone(),
                 }
             })
-            .collect()
+            .collect();
+        if self.eleva {
+            for (i, k) in sin_nota(&vista) {
+                let palabra: &mut PalabraRevisada = &mut vista[i].palabras[k];
+                let correccion = self.correcciones.get(&palabra.id);
+                if !correccion.is_some_and(|c| c.revisada) {
+                    palabra.duda = Some(Duda::Llamada);
+                }
+            }
+        }
+        vista
     }
 
     /// Pone los textos corregidos, ordena los párrafos y une los que haya que unir.
@@ -491,6 +531,7 @@ impl Revision {
     /// [`Revision::ver`].
     pub fn aplicar(&mut self, accion: Accion, vista: &[ParrafoRevisado]) -> Guardable {
         let paso = match accion {
+            Accion::NumerarNotas => Paso::default(),
             Accion::Deshacer => {
                 let Some(paso) = self.hechos.pop() else {
                     return Guardable::default();
@@ -792,8 +833,12 @@ impl Revision {
         let clave_actual = clave(&actual.texto);
         Some(Detalle {
             original: original
-                .filter(|original| original.texto != sin_llamada(&actual.texto))
                 .filter(|original| original.texto != actual.texto)
+                // Ponerle la llamada de una nota no es corregirla.
+                .filter(|original| {
+                    !actual.texto.contains(es_elevada)
+                        || sin_puntuacion(&original.texto) != sin_puntuacion(&actual.texto)
+                })
                 .map(|original| original.texto.clone()),
             sugerencias,
             iguales: palabras(vista)
@@ -828,6 +873,14 @@ impl<'a> Cambios<'a> {
 
     fn escribir(&mut self, id: IdPalabra, texto: &str) {
         let correccion = self.de(id);
+        let tenia = correccion.texto.as_deref().is_some_and(termina_en_llamada);
+        let tiene = termina_en_llamada(texto);
+        correccion.llamada = match correccion.llamada {
+            llamada if tiene => llamada,
+            DeQuien::Quitada => DeQuien::Quitada,
+            _ if tenia => DeQuien::Quitada,
+            _ => DeQuien::DelLibro,
+        };
         correccion.texto = Some(texto.to_string());
         correccion.revisada = true;
     }
@@ -1144,6 +1197,11 @@ pub(crate) mod pruebas {
             self.vista = self.revision.ver(self.libro.parrafos(), &diccionario());
         }
 
+        fn numerar(&mut self) {
+            self.revision.numerar_notas(&self.vista);
+            self.vista = self.revision.ver(self.libro.parrafos(), &diccionario());
+        }
+
         fn textos(&self) -> Vec<String> {
             self.vista.iter().map(ParrafoRevisado::texto).collect()
         }
@@ -1440,26 +1498,79 @@ pub(crate) mod pruebas {
         assert!(m.vista.iter().all(|p| p.estilo.espacio));
     }
 
-    #[test]
-    fn eleva_las_llamadas_sin_dar_nada_por_revisado() {
-        let mut m = Mesa::nueva(&["dijo xkcd (14), montaña (a5).", "(14) Pasa."]);
+    /// Un libro con tres notas, ya numeradas.
+    fn con_notas(texto: &str) -> Mesa {
+        let mut m = Mesa::nueva(&[texto, "(14) Pasa.", "(15) Pasa.", "(16) Pasa."]);
         m.revision.poner_llamadas_elevadas(true);
-        m.vista[1].tipo = Tipo::Nota;
-        let guardable = m.revision.elevar_llamadas(&m.vista);
-        // La palabra, su llamada, que se queda vacía, y el principio de la nota.
-        assert_eq!(guardable.palabras.len(), 3);
+        for id in ["(14)", "(15)", "(16)"].map(|n| {
+            m.vista[1..]
+                .iter()
+                .find_map(|p| p.palabras.iter().find(|w| w.texto == n))
+                .unwrap()
+                .id
+        }) {
+            m.hacer(Accion::CambiarTipo {
+                ids: vec![id],
+                tipo: Tipo::Nota,
+            });
+        }
+        m.revision.hechos.clear();
+        m.numerar();
+        m
+    }
+
+    #[test]
+    fn numera_las_notas_sin_dar_nada_por_revisado() {
+        let m = con_notas("dijo xkcd (14), montaña (15) dijo (16) montaña (a5).");
         assert!(!m.revision.se_puede_deshacer());
-        m.vista = m.revision.ver(m.libro.parrafos(), &diccionario());
-        assert_eq!(m.textos(), ["dijo xkcd¹⁴, montaña (a5).", "¹⁴ Pasa."]);
-        // La desconocida lo sigue siendo, y la llamada que no se entendió se marca.
-        assert_eq!(m.desconocidas(), ["xkcd¹⁴,", "(a5)."]);
+        assert_eq!(
+            m.textos(),
+            [
+                "dijo xkcd¹, montaña² dijo³ montaña (a5).",
+                "¹ Pasa.",
+                "² Pasa.",
+                "³ Pasa."
+            ]
+        );
+        // La desconocida lo sigue siendo, y la llamada que no se sabe de quién es se marca.
+        assert_eq!(m.desconocidas(), ["xkcd¹,"]);
+        let sin_nota = palabras(&m.vista).find(|p| p.duda == Some(Duda::Llamada));
+        assert_eq!(sin_nota.unwrap().texto, "(a5).");
+    }
+
+    #[test]
+    fn al_quitar_una_nota_cambian_las_que_siguen_y_se_deshace_junto() {
+        let mut m = con_notas("dijo (14), montaña (15) y (16).");
+        let antes = m.textos();
+        let nota = m.vista[2].palabras.iter().map(|p| p.id).collect::<Vec<_>>();
         m.hacer(Accion::Escribir {
-            id: m.id("(a5)."),
-            texto: "(15).".to_string(),
+            id: nota[1],
+            texto: String::new(),
         });
-        assert_eq!(m.textos()[0], "dijo xkcd¹⁴, montaña¹⁵.");
+        m.numerar();
+        m.hacer(Accion::Escribir {
+            id: nota[0],
+            texto: String::new(),
+        });
+        m.numerar();
+        assert_eq!(m.textos(), ["dijo¹, montaña (2) y².", "¹ Pasa.", "² Pasa."]);
         m.hacer(Accion::Deshacer);
-        assert_eq!(m.textos()[0], "dijo xkcd¹⁴, montaña (a5).");
+        m.hacer(Accion::Deshacer);
+        m.numerar();
+        assert_eq!(m.textos(), antes);
+    }
+
+    #[test]
+    fn no_vuelve_a_poner_la_llamada_que_alguien_quito() {
+        let mut m = con_notas("dijo (14), montaña (15) y (16).");
+        m.hacer(Accion::Escribir {
+            id: m.id("montaña²"),
+            texto: "montaña".to_string(),
+        });
+        m.numerar();
+        assert_eq!(m.textos()[0], "dijo¹, montaña y³.");
+        let quitada = &m.revision.correcciones[&m.id("montaña")];
+        assert_eq!(quitada.llamada, DeQuien::Quitada);
     }
 
     #[test]

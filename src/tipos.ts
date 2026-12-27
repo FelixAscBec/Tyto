@@ -107,7 +107,9 @@ export type Signo = "exclamacion" | "raya";
 export type Duda =
   | { clase: "desconocida" }
   | { clase: "letras"; letras: number[] }
-  | { clase: "signo"; signo: Signo; texto: string };
+  | { clase: "signo"; signo: Signo; texto: string }
+  /** Parece la llamada de una nota, y no se sabe de cuál. */
+  | { clase: "llamada" };
 
 export type Accion =
   | { accion: "escribir" | "escribir_en_todas"; id: number; texto: string }
@@ -122,7 +124,8 @@ export type Accion =
   | { accion: "poner_imagen"; id: number; archivo: string | null }
   | { accion: "aceptar_signos"; signo: Signo }
   | { accion: "reemplazar"; consulta: Consulta; elegidas: number[] }
-  | { accion: "deshacer" | "rehacer" };
+  /** Las notas se numeran solas después de cada cambio, menos mientras alguien escribe. */
+  | { accion: "deshacer" | "rehacer" | "numerar_notas" };
 
 export type Detalle = {
   original: string | null;

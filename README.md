@@ -19,8 +19,8 @@ Todo ocurre en tu equipo: no sube nada a internet. Funciona en Windows, macOS y 
 - Cuenta las dudas que faltan y las que ya resolviste.
 - Tiene un editor para escribir, cortar, unir y mover párrafos, y darles tipo, posición, sangría,
   negritas, cursivas y saltos de página.
-- Guarda las notas al pie en su propio apartado, y pone sus llamadas como números elevados: «musas (14)»
-  queda como «musas¹⁴».
+- Guarda las notas al pie en su propio apartado, las numera de corrido y pone sus llamadas como números
+  elevados: «musas (14)» queda como «musas¹⁴».
 - Reemplaza las imágenes de la foto por otras.
 - Busca y reemplaza en todo el libro, mostrando cada cambio antes de hacerlo.
 - Empieza desde un PDF o desde fotos JPG, PNG, WebP o HEIC, que se ordenan antes de leer.
@@ -45,10 +45,14 @@ minutos en una Mac M1 Pro. Las mediciones están en [fase0/README.md](fase0/READ
   toca una de sus palabras y elige qué es. Igual se marca una nota o un pie de foto.
 - Las notas salen juntas al final del libro, separadas por capítulo, o al pie de su página. El número
   en el texto lleva a su nota, y la nota de vuelta. Si Tyto no encuentra ese número, lo avisa.
+- Las notas van del 1 a la última aunque el original empiece otra vez en cada capítulo. Si quitas,
+  agregas o mueves una, cambian las demás con sus llamadas.
 - Las llamadas pierden los paréntesis solas, aunque se hayan leído mal: «(a4)» o «()» toman el número
-  de su nota. Lo demás que vaya entre paréntesis es del autor y no se toca. Si una parece llamada y no
-  se sabe de cuál nota, se marca como duda: escribe su número entre paréntesis y se eleva. Se puede
-  apagar en **Configuración**.
+  de su nota. Si a una nota nada la llama, su número va en la palabra que explica: «Tersites: el más
+  feo» se enlaza con el «Tersites» de su página. Si borras una llamada, no se vuelve a poner.
+- Lo demás que vaya entre paréntesis es del autor y no se toca. Si algo parece una llamada y no se sabe
+  de cuál nota, se marca como duda: escribe el número de su nota entre paréntesis y se eleva. Todo esto
+  se puede apagar en **Configuración**.
 - Las imágenes salen como están en la foto. Al tocar una se puede reemplazar, describir, cambiar de
   tamaño o quitar.
 - El margen interior del PDF es el del lomo: cambia de lado en cada página, para imprimirlo por los dos

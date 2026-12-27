@@ -120,6 +120,13 @@ pub struct Bloque {
     pub renglones: Vec<Renglon>,
 }
 
+impl Bloque {
+    fn texto(&self) -> String {
+        let renglones: Vec<String> = self.renglones.iter().map(Renglon::texto).collect();
+        renglones.join(" ")
+    }
+}
+
 pub struct Disposicion(LayoutDetectionPredictor);
 
 impl Disposicion {
@@ -328,12 +335,7 @@ fn corregir_tipos(bloques: &mut [Bloque]) {
     let mut cuerpo: Vec<f32> = Vec::new();
     let mut en_notas = false;
     for (i, bloque) in bloques.iter_mut().enumerate() {
-        let texto = bloque
-            .renglones
-            .iter()
-            .map(Renglon::texto)
-            .collect::<Vec<_>>()
-            .join(" ");
+        let texto = bloque.texto();
         let en_la_orilla = i == 0 || i == ultimo;
         if en_la_orilla && !bloque.tipo.es_recorte() && es_numero_de_pagina(&texto) {
             bloque.tipo = Tipo::NumeroDePagina;
@@ -352,6 +354,52 @@ fn corregir_tipos(bloques: &mut [Bloque]) {
         }
         en_notas |= bloque.tipo == Tipo::Nota;
     }
+}
+
+/// Con menos palabras, «20 Elogio de la locura» es un pie de página con su número.
+const PALABRAS_DE_UNA_NOTA: usize = 8;
+
+/// Devuelve a las notas las que se tomaron por otra cosa: las cortas parecen un pie de página, y ahí
+/// se perderían.
+///
+/// Se hace al armar el libro y no al leer la foto, para que sirva también en los que ya se leyeron.
+pub(crate) fn rescatar_notas(bloques: &mut [Bloque]) {
+    for i in 0..bloques.len() {
+        let texto = bloques[i].texto();
+        let Some(llamada) = texto.split_whitespace().next() else {
+            continue;
+        };
+        let palabras = texto.split_whitespace().count();
+        let empieza = empieza_con_llamada(&texto) || es_llamada_mal_leida(llamada);
+        let es_nota = match bloques[i].tipo {
+            Tipo::PieDePagina => {
+                let normal = llamada.starts_with(|c: char| c.is_ascii_digit());
+                empieza && palabras > 2 && (!normal || palabras >= PALABRAS_DE_UNA_NOTA)
+            }
+            // Al final de la página, y con la misma llamada en el texto de arriba.
+            Tipo::Texto => {
+                let del_final = bloques[i + 1..]
+                    .iter()
+                    .all(|b| b.tipo == Tipo::Nota || b.tipo.es_de_la_pagina());
+                let numero = llamada.split_inclusive(')').next().unwrap_or(llamada);
+                llamada.starts_with('(')
+                    && empieza
+                    && palabras > 2
+                    && del_final
+                    && bloques[..i].iter().any(|b| b.texto().contains(numero))
+            }
+            _ => false,
+        };
+        if es_nota {
+            bloques[i].tipo = Tipo::Nota;
+        }
+    }
+}
+
+/// «(a8)»: entre paréntesis, tan corto como un número y con alguna cifra.
+fn es_llamada_mal_leida(palabra: &str) -> bool {
+    let dentro = palabra.strip_prefix('(').and_then(|p| p.split_once(')'));
+    dentro.is_some_and(|(d, _)| d.chars().count() <= 3 && d.contains(es_cifra))
 }
 
 /// Ancho promedio de una letra. Dice mejor que la altura si la letra es chica: la altura crece
@@ -418,6 +466,40 @@ mod pruebas {
                 (b.tipo, textos.join("/"))
             })
             .collect()
+    }
+
+    #[test]
+    fn rescata_las_notas_que_parecen_otra_cosa() {
+        let tipos = |bloques: &[(Tipo, &str)]| -> Vec<Tipo> {
+            let mut bloques: Vec<Bloque> = bloques
+                .iter()
+                .enumerate()
+                .map(|(i, (tipo, texto))| {
+                    let renglon = renglon(texto, 0.0, i as f32 * 50.0);
+                    Bloque {
+                        tipo: *tipo,
+                        caja: renglon.caja(),
+                        renglones: vec![renglon],
+                    }
+                })
+                .collect();
+            rescatar_notas(&mut bloques);
+            bloques.into_iter().map(|b| b.tipo).collect()
+        };
+        let texto = (Tipo::Texto, "Dijo Trofonio (57), y nada.");
+        for nota in ["(57) Trofonio: un griego.", "(a7) Trofonio: un griego."] {
+            let pie = (Tipo::PieDePagina, nota);
+            assert_eq!(tipos(&[texto, pie]), [Tipo::Texto, Tipo::Nota], "{nota}");
+        }
+        for pie in ["20 Elogio de la locura", "Editorial Prueba, 1957", "(20)"] {
+            let pie = (Tipo::PieDePagina, pie);
+            assert_eq!(tipos(&[texto, pie]), [Tipo::Texto, Tipo::PieDePagina]);
+        }
+        // Al final del texto, solo si algo la llama.
+        let numero = (Tipo::NumeroDePagina, "36");
+        let final_ = |n| tipos(&[texto, (Tipo::Texto, n), numero])[1];
+        assert_eq!(final_("(57) Trofonio: un griego."), Tipo::Nota);
+        assert_eq!(final_("(5) Los que bajan de la sierra."), Tipo::Texto);
     }
 
     #[test]

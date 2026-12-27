@@ -72,7 +72,8 @@ export function actualizar(aviso: Extract<Aviso, { evento: "texto" }>) {
     espera.listo();
     return false;
   });
-  for (const hacer of alCambiar) hacer();
+  // Numerar las notas puede no cambiar nada.
+  if (aviso.cambios.length > 0) for (const hacer of alCambiar) hacer();
 }
 
 /** Guarda lo que se esté escribiendo, hace la corrección y espera a verla. Devuelve si se pudo. */
@@ -138,10 +139,12 @@ export async function elegir(id: number) {
   ponerBotonGuardar();
   sugerencias.replaceChildren();
   ponerMotivo(palabra);
-  for (const boton of [enTodas, signos, vocabulario, parrafo]) boton.hidden = true;
+  enTodas.hidden = signos.hidden = true;
+  // Estos no se esconden mientras llega el detalle: los demás cambiarían de lugar bajo el cursor.
+  vocabulario.hidden = parrafo.hidden = editarParrafo.hidden = recorte !== "";
+  vocabulario.disabled = parrafo.disabled = true;
   cambiarImagen.hidden = recorte === "";
   imagenOriginal.hidden = !texto.parrafoCon(id)?.reemplazada;
-  editarParrafo.hidden = recorte !== "";
   mesa.hidden = false;
   // Al abrirse, la mesa puede tapar la palabra.
   texto.resaltar(id);
@@ -193,10 +196,10 @@ function ponerMotivo({ id, duda }: Palabra) {
   if (recorte) {
     const cual = texto.parrafoCon(id)?.reemplazada ? "la que pusiste" : "como está en la foto";
     motivo.textContent = `${recorte}. Saldrá ${cual}. Si la describes, también servirá a quien no puede verla.`;
+  } else if (duda?.clase === "llamada") {
+    motivo.textContent = "Parece la llamada de una nota, pero no se sabe de cuál. Escribe el número de su nota entre paréntesis, como (14).";
   } else if (detalle?.original) {
     motivo.textContent = `El OCR leyó «${detalle.original}».`;
-  } else if (duda && /^[^\p{L}\d(]*\([^)]{0,3}\)[^\p{L}\d]*$/u.test(texto.palabra(id)?.texto ?? "")) {
-    motivo.textContent = "Parece la llamada de una nota. Escribe su número entre paréntesis, como (14).";
   } else if (duda?.clase === "desconocida") {
     motivo.textContent = "No está en el diccionario.";
   } else if (duda?.clase === "letras") {
@@ -221,11 +224,10 @@ function ponerOpciones({ id, duda }: Palabra) {
     }),
   );
   ponerEnTodas();
-  vocabulario.hidden = duda?.clase !== "desconocida";
+  vocabulario.disabled = duda?.clase !== "desconocida";
   if (detalle.empieza_parrafo) ponerIcono(parrafo, "unir", "Unir con el párrafo anterior");
   else ponerIcono(parrafo, "separar", "Empezar párrafo aquí");
-  parrafo.hidden =
-    campoTipo.hidden || (detalle.empieza_parrafo && texto.todas()[0]?.id === id);
+  parrafo.disabled = detalle.empieza_parrafo && texto.todas()[0]?.id === id;
   signos.hidden = duda?.clase !== "signo" || detalle.signos_iguales < 2;
   if (duda?.clase === "signo") {
     const nombre = { exclamacion: "exclamaciones", raya: "rayas" }[duda.signo];

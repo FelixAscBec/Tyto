@@ -910,7 +910,8 @@ legend {
 }
 
 .escrito .letras,
-.escrito .signo {
+.escrito .signo,
+.escrito .llamada {
   background: var(--dudosa);
   color: var(--tinta);
 }
@@ -924,6 +925,10 @@ legend {
   color: var(--marca);
   font-family: system-ui, sans-serif;
   font-style: normal;
+}
+
+.escrito .elevada.pegada {
+  margin-right: 0.3em;
 }
 
 .escrito .elegida {

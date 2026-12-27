@@ -23,7 +23,7 @@ use crate::formato::{AjustesDeExportar, Enfasis, Estilo};
 use crate::libro::PaginaLeida;
 use crate::original::Original;
 use crate::parrafos::IdPalabra;
-use crate::revision::{Correccion, Guardable, Revision};
+use crate::revision::{Correccion, DeQuien, Guardable, Revision};
 
 /// Lo que hizo cada versión con las tablas. Una biblioteca nueva pasa por todas, y a una vieja le
 /// faltan solo las últimas: una versión publicada no se cambia, se agrega otra.
@@ -122,6 +122,7 @@ struct Formato {
     estilo: Estilo,
     #[serde(skip_serializing_if = "Option::is_none")]
     imagen: Option<String>,
+    llamada: DeQuien,
 }
 
 pub struct Biblioteca {
@@ -472,6 +473,7 @@ impl Biblioteca {
                     estilo: formato.estilo,
                     enfasis: formato.enfasis,
                     imagen: formato.imagen,
+                    llamada: formato.llamada,
                     despues_de: fila.get::<_, Option<u64>>(6)?.map(IdPalabra::de_numero),
                 };
                 Ok((IdPalabra::de_numero(fila.get(0)?), correccion))
@@ -553,6 +555,7 @@ impl Biblioteca {
                         enfasis: c.enfasis,
                         estilo: c.estilo,
                         imagen: c.imagen.clone(),
+                        llamada: c.llamada,
                     };
                     let formato = (formato != Formato::default())
                         .then(|| serde_json::to_string(&formato))

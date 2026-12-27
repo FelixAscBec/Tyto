@@ -16,6 +16,7 @@ pub mod formato;
 pub mod impresion;
 pub mod libro;
 mod llamadas;
+mod notas;
 pub mod ocr;
 pub mod original;
 pub mod parrafos;

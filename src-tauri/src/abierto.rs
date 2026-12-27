@@ -244,7 +244,7 @@ impl LibroAbierto {
     /// Eleva las llamadas de las notas que falten, y muestra lo que haya cambiado.
     fn elevar_y_mostrar(&mut self) -> Result<()> {
         let vista = self.revision.ver(self.libro.parrafos(), &self.diccionario);
-        let cambios = self.revision.elevar_llamadas(&vista);
+        let cambios = self.revision.numerar_notas(&vista);
         self.mostrar(false)?;
         if cambios.palabras.is_empty() {
             return Ok(());
@@ -279,7 +279,14 @@ impl LibroAbierto {
         if matches!(accion, Accion::Reemplazar { .. }) && version != self.version {
             bail!("El texto cambió mientras buscabas. Revisa otra vez los resultados.");
         }
-        let cambios = self.revision.aplicar(accion, &self.vista);
+        // Mientras alguien escribe no se le mueve el texto: se numeran cuando termina.
+        let escribe = matches!(accion, Accion::EscribirParrafos { .. });
+        let mut cambios = self.revision.aplicar(accion, &self.vista);
+        if !escribe {
+            let vista = self.revision.ver(self.libro.parrafos(), &self.diccionario);
+            let de_las_notas = self.revision.numerar_notas(&vista);
+            cambios.palabras.extend(de_las_notas.palabras);
+        }
         self.mostrar(true)?;
         abrir(&self.biblioteca)
             .guardar_revision(self.id, &cambios, contar_dudas(&self.vista))

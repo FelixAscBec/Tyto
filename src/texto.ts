@@ -565,12 +565,17 @@ function crearPalabra({ id, texto, duda, enfasis }: Palabra): HTMLElement {
   const dudosas = duda?.clase === "letras" ? duda.letras : [];
   let i = 0;
   // La llamada de una nota va aparte: en muchas letras, sus cifras no son todas del mismo tamaño.
-  for (const tramo of texto.split(/([⁰¹²³⁴-⁹]+)/)) {
+  for (const [orden, tramo] of texto.split(/([⁰¹²³⁴-⁹]+)/).entries()) {
     const letras = [...tramo].map((letra) =>
       dudosas.includes(i++) ? crear("u", {}, letra) : letra,
     );
-    if (/^[⁰¹²³⁴-⁹]/.test(tramo)) elemento.append(crear("span", { className: "elevada" }, ...letras));
-    else elemento.append(...letras);
+    if (orden % 2 === 0) {
+      elemento.append(...letras);
+      continue;
+    }
+    // «¹Midas:» no trae el espacio si el OCR no vio el número de la nota.
+    const pegada = orden === 1 && /^[⁰¹²³⁴-⁹]+./u.test(texto);
+    elemento.append(crear("span", { className: pegada ? "elevada pegada" : "elevada" }, ...letras));
   }
   elemento.normalize();
   return elemento;

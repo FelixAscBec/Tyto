@@ -4,16 +4,15 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-use crate::disposicion::{Tipo, es_cifra};
-use crate::edicion::{Notas, partir};
+use crate::notas::{Notas, partir, partir_llamada};
 use crate::parrafos::IdPalabra;
-use crate::revision::ParrafoRevisado;
+use crate::revision::{DeQuien, ParrafoRevisado};
 
 const ELEVADAS: &str = "⁰¹²³⁴⁵⁶⁷⁸⁹";
 
-/// Con tantas llamadas entre paréntesis que sí tienen su nota, un «(14)» sin nota también es una, y
-/// no un número del texto.
-const LLAMADAS_DE_UN_LIBRO_CON_PARENTESIS: usize = 3;
+/// Con tantas llamadas que sí tienen su nota, un «(14)» sin nota también es una, y no un número del
+/// texto.
+const LLAMADAS_DE_UN_LIBRO_CON_NOTAS: usize = 3;
 
 pub fn es_elevada(c: char) -> bool {
     ELEVADAS.contains(c)
@@ -26,21 +25,26 @@ pub fn elevar(numero: &str) -> String {
 }
 
 /// Si la palabra termina en una llamada ya elevada, con o sin puntuación detrás.
-fn termina_en_llamada(palabra: &str) -> bool {
+pub fn termina_en_llamada(palabra: &str) -> bool {
     palabra
         .trim_end_matches(|c: char| !c.is_alphanumeric())
         .ends_with(es_elevada)
 }
 
-/// «(a4)», «(I)» o «()»: parece una llamada, pero no se sabe a cuál nota.
-pub fn sin_entender(palabra: &str) -> bool {
-    palabra.contains('(') && partir(palabra).is_some_and(|partes| partes.clave.is_none())
+/// «musas¹⁴,» vuelve a ser «musas (14),».
+fn bajar(texto: &str) -> String {
+    let Some(partes) = partir(texto) else {
+        return texto.to_string();
+    };
+    let numero = partes.clave.unwrap_or_default();
+    let espacio = if partes.antes.is_empty() { "" } else { " " };
+    format!("{}{espacio}({numero}){}", partes.antes, partes.despues)
 }
 
 /// Cómo quedan dos palabras seguidas si la segunda es una llamada con este número: la primera con el
 /// número y la segunda vacía. Sin una palabra antes, el número va solo.
 fn juntar(anterior: Option<&str>, llamada: &str, numero: &str) -> Option<(Option<String>, String)> {
-    let partes = partir(llamada)?;
+    let partes = partir_llamada(llamada)?;
     let elevada = format!("{}{}", elevar(numero), partes.despues);
     Some(match anterior {
         Some(anterior) if partes.antes.is_empty() && !termina_en_llamada(anterior) => {
@@ -78,107 +82,128 @@ pub fn elevar_lo_escrito(texto: &str, anterior: Option<&str>) -> (Option<String>
     (nueva_anterior, palabras.join(" "))
 }
 
-/// Las palabras que cambian al elevar las llamadas de todo el libro, y las que se quedan vacías.
+/// Una palabra que cambia al numerar las notas.
+pub struct Cambio {
+    pub id: IdPalabra,
+    /// Vacío si su llamada se juntó con la palabra anterior.
+    pub texto: String,
+    /// Si alguien tiene que volver a verla.
+    pub dudar: bool,
+    pub llamada: DeQuien,
+}
+
+/// Lo que cambia al numerar las notas de corrido, del 1 en adelante, y poner sus llamadas elevadas.
 ///
-/// Una llamada con su nota toma el número de la nota, aunque se haya leído «(a4)» o «()». Sin nota,
-/// solo cambia si se entiende o si se sabe qué número falta entre dos. Lo que ya revisó alguien se
-/// queda como lo dejó, salvo que su nota diga que es una llamada.
-pub fn por_elevar(
-    vista: &[ParrafoRevisado],
-    revisada: impl Fn(IdPalabra) -> bool,
-) -> Vec<(IdPalabra, String)> {
+/// Una llamada toma el número de su nota, aunque se haya leído «(a4)» o «()». Si a una nota nada la
+/// llama, su número se pone en la palabra que explica. Una llamada que se queda sin nota vuelve a sus
+/// paréntesis, porque su número ya es el de otra.
+pub fn por_elevar(vista: &[ParrafoRevisado]) -> Vec<Cambio> {
+    enum Que {
+        Llama(String),
+        SePone(String),
+        SeQuita,
+    }
     let prestada: Vec<Cow<ParrafoRevisado>> = vista.iter().map(Cow::Borrowed).collect();
     let notas = Notas::buscar(&prestada);
-    let mut numeros: BTreeMap<(usize, usize), String> = notas
-        .iter()
-        .filter_map(|nota| Some((nota.llamada?, nota.nota.llamada.clone())))
-        .collect();
-    let en_parentesis = |(i, k): &(usize, usize)| {
-        let texto = &vista[*i].palabras[*k].texto;
-        texto.contains('(') || termina_en_llamada(texto)
+    let mut cambios: BTreeMap<(usize, usize), Cambio> = BTreeMap::new();
+    let cambio = |(i, k): (usize, usize), texto: String| {
+        let palabra = &vista[i].palabras[k];
+        Cambio {
+            id: palabra.id,
+            texto,
+            dudar: false,
+            llamada: palabra.llamada,
+        }
     };
-    if numeros.keys().filter(|l| en_parentesis(l)).count() >= LLAMADAS_DE_UN_LIBRO_CON_PARENTESIS {
-        agregar_las_que_no_tienen_nota(vista, revisada, &mut numeros);
+    let mut lugares: BTreeMap<(usize, usize), Que> = BTreeMap::new();
+    for (nota, numero) in notas.iter().filter(|n| n.empieza).zip(1..) {
+        let numero = numero.to_string();
+        if let Some(primera) = vista[nota.parrafo].palabras.first() {
+            let sigue = primera.texto.get(nota.quitar..).unwrap_or_default();
+            let texto = format!("{}{sigue}", elevar(&numero));
+            // Aunque diga lo mismo, queda anotado que ese número lo puso Tyto.
+            if texto != primera.texto || !primera.escrita {
+                cambios.insert((nota.parrafo, 0), cambio((nota.parrafo, 0), texto));
+            }
+        }
+        if let Some(lugar) = nota.llamada {
+            lugares.insert(lugar, Que::Llama(numero));
+        } else if let Some(lugar) = nota.explica {
+            lugares.entry(lugar).or_insert(Que::SePone(numero));
+        }
     }
-
-    let mut cambios: BTreeMap<(usize, usize), String> = BTreeMap::new();
-    for ((i, k), numero) in &numeros {
-        let palabras = &vista[*i].palabras;
+    for lugar in &notas.sobran {
+        let palabra = &vista[lugar.0].palabras[lugar.1];
+        if palabra.escrita && termina_en_llamada(&palabra.texto) {
+            lugares.entry(*lugar).or_insert(Que::SeQuita);
+        }
+    }
+    for ((i, k), que) in lugares {
+        let palabras = &vista[i].palabras;
+        let palabra = &palabras[k];
+        let texto = &palabra.texto;
+        let numero = match que {
+            Que::Llama(numero) => numero,
+            Que::SePone(numero) => {
+                // Antes de la puntuación, como pide la ortografía.
+                let sin_punto = texto.trim_end_matches(['.', ',', ';', ':']);
+                let punto = &texto[sin_punto.len()..];
+                let texto = format!("{sin_punto}{}{punto}", elevar(&numero));
+                let puesta = Cambio {
+                    llamada: DeQuien::Puesta,
+                    ..cambio((i, k), texto)
+                };
+                cambios.insert((i, k), puesta);
+                continue;
+            }
+            Que::SeQuita => {
+                // Si la puso Tyto, no estaba en la foto.
+                let del_libro = palabra.llamada != DeQuien::Puesta;
+                let texto = match del_libro {
+                    true => bajar(texto),
+                    false => texto.chars().filter(|c| !es_elevada(*c)).collect(),
+                };
+                let quitada = Cambio {
+                    dudar: del_libro,
+                    llamada: DeQuien::DelLibro,
+                    ..cambio((i, k), texto)
+                };
+                cambios.insert((i, k), quitada);
+                continue;
+            }
+        };
         // La anterior pudo quedarse vacía, si eran dos llamadas seguidas.
-        let anterior = (0..*k).rev().find_map(|j| {
-            let texto = cambios.get(&(*i, j)).unwrap_or(&palabras[j].texto);
+        let anterior = (0..k).rev().find_map(|j| {
+            let texto = cambios
+                .get(&(i, j))
+                .map_or(&palabras[j].texto, |c| &c.texto);
             (!texto.is_empty()).then(|| (j, texto.clone()))
         });
-        let texto = &palabras[*k].texto;
-        let Some((con_llamada, resto)) =
-            juntar(anterior.as_ref().map(|a| a.1.as_str()), texto, numero)
-        else {
+        let previa = anterior.as_ref().map(|(_, texto)| texto.as_str());
+        let Some((con_llamada, resto)) = juntar(previa, texto, &numero) else {
             continue;
         };
         if let (Some((j, _)), Some(con_llamada)) = (anterior, con_llamada) {
-            cambios.insert((*i, j), con_llamada);
+            cambios.insert((i, j), cambio((i, j), con_llamada));
         }
-        if resto != *texto {
-            cambios.insert((*i, *k), resto);
-        }
-    }
-    for nota in notas.iter().filter(|n| !n.nota.llamada.is_empty()) {
-        let parrafo = &vista[nota.parrafo];
-        let Some(primera) = parrafo.palabras.first() else {
-            continue;
-        };
-        let sigue = primera.texto.get(nota.quitar..).unwrap_or_default();
-        let elevada = format!("{}{sigue}", elevar(&nota.nota.llamada));
-        if elevada != primera.texto {
-            cambios.insert((nota.parrafo, 0), elevada);
+        if resto != *texto || !palabra.escrita {
+            cambios.insert((i, k), cambio((i, k), resto));
         }
     }
-    cambios
-        .into_iter()
-        .map(|((i, k), texto)| (vista[i].palabras[k].id, texto))
-        .collect()
+    cambios.into_values().collect()
 }
 
-/// Las que van entre paréntesis y no encontraron su nota.
-fn agregar_las_que_no_tienen_nota(
-    vista: &[ParrafoRevisado],
-    revisada: impl Fn(IdPalabra) -> bool,
-    numeros: &mut BTreeMap<(usize, usize), String>,
-) {
-    let mut lugares: Vec<(usize, usize)> = Vec::new();
-    let mut serie: Vec<Leido> = Vec::new();
-    for (i, parrafo) in vista.iter().enumerate() {
-        if parrafo.tipo == Tipo::Nota || parrafo.tipo.es_recorte() {
-            continue;
-        }
-        for (k, palabra) in parrafo.palabras.iter().enumerate() {
-            let leido = match numeros.get(&(i, k)) {
-                Some(numero) => Leido {
-                    numero: numero.parse().ok(),
-                    cifras: String::new(),
-                    seguro: true,
-                },
-                // Un párrafo no empieza con una llamada: «(1) Los que bajan» es una lista.
-                None if k == 0 || !palabra.texto.contains('(') || revisada(palabra.id) => continue,
-                None => match partir(&palabra.texto) {
-                    Some(partes) => Leido {
-                        numero: partes.clave.and_then(|clave| clave.parse().ok()),
-                        cifras: palabra.texto.chars().filter(|c| es_cifra(*c)).collect(),
-                        seguro: false,
-                    },
-                    None => continue,
-                },
-            };
-            lugares.push((i, k));
-            serie.push(leido);
-        }
+/// Las palabras que parecen la llamada de una nota, y no se sabe de cuál.
+pub fn sin_nota(vista: &[ParrafoRevisado]) -> Vec<(usize, usize)> {
+    let prestada: Vec<Cow<ParrafoRevisado>> = vista.iter().map(Cow::Borrowed).collect();
+    let notas = Notas::buscar(&prestada);
+    let con_llamada = notas.iter().filter(|n| n.llamada.is_some()).count();
+    if con_llamada < LLAMADAS_DE_UN_LIBRO_CON_NOTAS {
+        return Vec::new();
     }
-    completar(&mut serie);
-    for (lugar, leido) in lugares.into_iter().zip(serie) {
-        if let Some(numero) = leido.numero {
-            numeros.entry(lugar).or_insert_with(|| numero.to_string());
-        }
-    }
+    // Un párrafo no empieza con una llamada: «(1) Los que bajan» es una lista.
+    let parece = |(i, k): &(usize, usize)| *k > 0 && vista[*i].palabras[*k].texto.contains('(');
+    notas.sobran.into_iter().filter(parece).collect()
 }
 
 /// Un número de una serie que va de uno en uno, como se leyó.
@@ -232,7 +257,7 @@ pub(crate) fn completar(serie: &mut [Leido]) {
 }
 
 /// Si están todas esas cifras, en su orden. Sin ninguna no se sabe nada.
-fn contiene(numero: &str, cifras: &str) -> bool {
+pub(crate) fn contiene(numero: &str, cifras: &str) -> bool {
     let mut numero = numero.chars();
     !cifras.is_empty() && cifras.chars().all(|c| numero.any(|n| n == c))
 }
@@ -240,10 +265,11 @@ fn contiene(numero: &str, cifras: &str) -> bool {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+    use crate::disposicion::Tipo;
     use crate::revision::pruebas::revisado;
 
-    /// Cómo queda cada párrafo. Los que empiezan con «nota:» son notas.
-    fn elevado(textos: &[&str]) -> Vec<String> {
+    /// Una vista donde los párrafos que empiezan con «nota:» son notas.
+    fn libro(textos: &[&str]) -> Vec<ParrafoRevisado> {
         let limpios: Vec<&str> = textos
             .iter()
             .map(|t| t.trim_start_matches("nota:"))
@@ -255,32 +281,56 @@ mod pruebas {
                 parrafo.tipo = Tipo::Nota;
             }
         }
-        for (id, texto) in por_elevar(&vista, |_| false) {
-            let palabras = vista.iter_mut().flat_map(|p| &mut p.palabras);
-            palabras.into_iter().find(|p| p.id == id).unwrap().texto = texto;
+        vista
+    }
+
+    fn elevar_todo(vista: &mut [ParrafoRevisado]) -> usize {
+        let cambios = por_elevar(vista);
+        let cuantos = cambios.len();
+        for cambio in cambios {
+            let mut palabras = vista.iter_mut().flat_map(|p| &mut p.palabras);
+            let palabra = palabras.find(|p| p.id == cambio.id).unwrap();
+            palabra.texto = cambio.texto;
+            palabra.escrita = true;
+            palabra.llamada = cambio.llamada;
         }
-        for parrafo in &mut vista {
+        for parrafo in vista {
             parrafo.palabras.retain(|p| !p.texto.is_empty());
         }
-        assert!(
-            por_elevar(&vista, |_| false).is_empty(),
-            "hacerlo otra vez no cambia nada"
-        );
+        cuantos
+    }
+
+    fn textos(vista: &[ParrafoRevisado]) -> Vec<String> {
         vista.iter().map(ParrafoRevisado::texto).collect()
     }
 
+    fn elevado(textos_: &[&str]) -> Vec<String> {
+        let mut vista = libro(textos_);
+        elevar_todo(&mut vista);
+        assert_eq!(
+            elevar_todo(&mut vista),
+            0,
+            "hacerlo otra vez no cambia nada"
+        );
+        textos(&vista)
+    }
+
     #[test]
-    fn quita_los_parentesis_y_pega_el_numero() {
+    fn numera_de_corrido_y_quita_los_parentesis() {
         assert_eq!(
             elevado(&[
                 "Las musas (14), con humor.(15) Y nada (en rigor) más.",
                 "nota:(14) Hijas de Zeus.",
                 "nota:15 Véase el apéndice.",
+                "Otro capítulo (1).",
+                "nota:(1) Empieza otra vez.",
             ]),
             [
-                "Las musas¹⁴, con humor.¹⁵ Y nada (en rigor) más.",
-                "¹⁴ Hijas de Zeus.",
-                "¹⁵ Véase el apéndice.",
+                "Las musas¹, con humor.² Y nada (en rigor) más.",
+                "¹ Hijas de Zeus.",
+                "² Véase el apéndice.",
+                "Otro capítulo³.",
+                "³ Empieza otra vez.",
             ]
         );
     }
@@ -294,28 +344,8 @@ mod pruebas {
                 "nota:(72) B.",
                 "nota:(13) C."
             ]),
-            ["Uno¹¹, dos¹², tres¹³ y nada.", "¹¹ A.", "¹² B.", "¹³ C."]
+            ["Uno¹, dos², tres³ y nada.", "¹ A.", "² B.", "³ C."]
         );
-    }
-
-    #[test]
-    fn deduce_la_que_no_tiene_nota() {
-        let notas = ["nota:(1) A.", "nota:(2) B.", "nota:(3) C.", "nota:(6) F."];
-        let con = |texto: &str| elevado(&[&[texto][..], &notas].concat()).swap_remove(0);
-        // La 4 se entiende, y la 5 es la que falta.
-        assert_eq!(
-            con("Uno (1) dos (2) tres (3) cuatro (4) cinco (I) seis (6)."),
-            "Uno¹ dos² tres³ cuatro⁴ cinco⁵ seis⁶."
-        );
-        // Lo que dice el autor no se toca.
-        assert_eq!(
-            con("Uno (1) dos (2) tres (3) seis (6) en (1957) y (a) o (sic)."),
-            "Uno¹ dos² tres³ seis⁶ en (1957) y (a) o (sic)."
-        );
-    }
-
-    #[test]
-    fn una_nota_mal_leida_toma_el_numero_de_su_llamada() {
         assert_eq!(
             elevado(&[
                 "Uno (1), dos (2), tres (3), cinco (5) y ocho (8).",
@@ -324,9 +354,80 @@ mod pruebas {
                 "nota:(3) C.",
                 "nota:(rz) D.",
                 "nota:(8) E.",
-            ])[4],
-            "⁵ D."
+            ])[0],
+            "Uno¹, dos², tres³, cinco⁴ y ocho⁵."
         );
+    }
+
+    #[test]
+    fn sin_llamada_la_pone_en_la_palabra_que_explica() {
+        let notas = [
+            "nota:(1) Tersites: el más feo.",
+            "nota:(2) Las Furias: diosas.",
+            "nota:(3) Midas: un rey.",
+        ];
+        let con = |texto: &str| elevado(&[&[texto][..], &notas].concat()).swap_remove(0);
+        assert_eq!(
+            con("Ni Tersites, ni las furias. Ni Midas (3) ni Tersites."),
+            "Ni Tersites¹, ni las furias². Ni Midas³ ni Tersites."
+        );
+        // Si junto a la palabra hay algo que parece llamada, es esa.
+        assert_eq!(
+            con("Tersites (a7) y Furias. Y Midas(3)."),
+            "Tersites¹ y Furias². Y Midas³."
+        );
+    }
+
+    #[test]
+    fn una_llamada_que_se_queda_sin_nota_vuelve_a_sus_parentesis() {
+        let mut vista = libro(&[
+            "Uno (1), dos (2) y tres (3).",
+            "nota:(1) A.",
+            "nota:(2) B.",
+            "nota:(3) C.",
+        ]);
+        elevar_todo(&mut vista);
+        vista.remove(2);
+        assert!(por_elevar(&vista).iter().any(|c| c.dudar));
+        elevar_todo(&mut vista);
+        assert_eq!(textos(&vista), ["Uno¹, dos (2) y tres².", "¹ A.", "² C."]);
+        // Y no se confunde con la que ahora tiene su número.
+        assert_eq!(elevar_todo(&mut vista), 0);
+    }
+
+    #[test]
+    fn la_que_puso_tyto_se_va_con_su_nota() {
+        let mut vista = libro(&[
+            "Ni Tersites, ni Midas (2) ni Furias (3).",
+            "nota:(1) Tersites: el más feo.",
+            "nota:(2) Midas: un rey.",
+            "nota:(3) Furias: diosas.",
+        ]);
+        elevar_todo(&mut vista);
+        assert_eq!(textos(&vista)[0], "Ni Tersites¹, ni Midas² ni Furias³.");
+        vista.remove(1);
+        elevar_todo(&mut vista);
+        assert_eq!(textos(&vista)[0], "Ni Tersites, ni Midas¹ ni Furias².");
+    }
+
+    #[test]
+    fn avisa_de_las_que_no_tienen_nota() {
+        let notas = ["nota:(1) A.", "nota:(2) B.", "nota:(3) C."];
+        let vista = libro(
+            &[
+                &["Uno (1) dos (2) tres (3) y (9) en (1957) o (sic)."][..],
+                &notas,
+            ]
+            .concat(),
+        );
+        let palabras = sin_nota(&vista).into_iter();
+        let dicen: Vec<&str> = palabras
+            .map(|(i, k)| vista[i].palabras[k].texto.as_str())
+            .collect();
+        assert_eq!(dicen, ["(9)"]);
+        let textos_ = ["Son tres (3) o cuatro (4), según (I)."];
+        assert_eq!(elevado(&textos_), textos_);
+        assert!(sin_nota(&libro(&textos_)).is_empty());
     }
 
     #[test]

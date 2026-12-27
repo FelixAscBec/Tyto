@@ -51,17 +51,24 @@ function guardarZona(zona: Zona): Promise<boolean> {
 /** Guarda todo lo que se haya escrito y lo dibuja como quedó. */
 export async function guardar() {
   clearTimeout(espera);
-  for (const zona of [...texto.zonasAbiertas()]) {
+  const abiertas = [...texto.zonasAbiertas()];
+  for (const zona of abiertas) {
     if (await guardarZona(zona)) texto.soltarZona(zona);
   }
+  if (abiertas.length > 0) await numerarNotas();
 }
+
+/** Lo que se escribió pudo agregar o quitar una nota. Se espera a que nadie escriba, para no moverle el texto. */
+const numerarNotas = () =>
+  revision.mandar(() => (texto.zonasAbiertas().length === 0 ? { accion: "numerar_notas" } : null));
 
 /** Guarda lo escrito sin quitarle el lugar a quien sigue ahí. */
 function guardarSinSoltar() {
   clearTimeout(espera);
   for (const zona of [...texto.zonasAbiertas()]) {
     // Quien vació un párrafo para escribirlo de nuevo no quiere que desaparezca.
-    if (zona.soltada || texto.textosDe(zona).length > 0) void guardarZona(zona);
+    const guardada = zona.soltada || texto.textosDe(zona).length > 0 ? guardarZona(zona) : null;
+    if (zona.soltada) void guardada?.then(numerarNotas);
   }
 }
 

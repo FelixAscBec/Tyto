@@ -50,7 +50,8 @@ minutos en una Mac M1 Pro. Las mediciones están en [fase0/README.md](fase0/READ
   lados. Los márgenes de un EPUB los pone cada lector.
 - Un salto de página empieza un párrafo en una página nueva, en el PDF y en el EPUB. Entre dos títulos
   seguidos los separa: «Primera parte» queda sola en su página.
-- La portada es la foto de la cubierta o una con el título y el autor.
+- La portada es la imagen de la cubierta o una con el título y el autor. Si reemplazas esa imagen,
+  cambia en el libro y también en la biblioteca.
 
 ## Configuración
 

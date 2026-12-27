@@ -182,6 +182,8 @@ export function crearVisor(raiz: HTMLElement, donde: "lado" | "ventana"): Visor 
     const figura = impresas[pagina - 1]?.figura;
     if (!figura) return;
     marca.style.top = `${altura * 100}%`;
+    // La portada entera es el lugar: no hay renglón que señalar.
+    marca.hidden = altura === 0;
     figura.append(marca);
     if (!conAcercar || lista.clientHeight === 0) return;
     const y = filaDe(pagina) * altoDeFila() + ORILLA + altura * medida.alto;

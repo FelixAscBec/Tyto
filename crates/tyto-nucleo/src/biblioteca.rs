@@ -27,7 +27,7 @@ use crate::revision::{Correccion, Guardable, Revision};
 
 /// Lo que hizo cada versión con las tablas. Una biblioteca nueva pasa por todas, y a una vieja le
 /// faltan solo las últimas: una versión publicada no se cambia, se agrega otra.
-const VERSIONES: [&str; 4] = [
+const VERSIONES: [&str; 5] = [
     "
     CREATE TABLE libro (
         -- AUTOINCREMENT: un número borrado no se repite, y su carpeta tampoco.
@@ -106,6 +106,10 @@ const VERSIONES: [&str; 4] = [
         valor TEXT NOT NULL
     );
     ",
+    "
+    -- La imagen que se puso en la cubierta, en lugar de la de la foto.
+    ALTER TABLE libro ADD COLUMN cubierta TEXT;
+    ",
 ];
 
 /// Lo que cabe en la columna `formato`.
@@ -145,6 +149,8 @@ pub struct Ficha {
     /// Página en la que se quedó quien revisa, contando desde 1.
     pub pagina: Option<usize>,
     pub portada: Option<PathBuf>,
+    /// La imagen que se puso en la cubierta, si se cambió.
+    pub cubierta: Option<String>,
 }
 
 /// Todo lo guardado de un libro, para retomarlo.
@@ -210,7 +216,12 @@ impl Biblioteca {
 
     fn leer_ficha(&self, fila: &rusqlite::Row<'_>) -> rusqlite::Result<Ficha> {
         let id = IdLibro(fila.get("id")?);
-        let portada = self.carpeta_de(id).join("portada.jpg");
+        let cubierta: Option<String> = fila.get("cubierta")?;
+        let puesta = cubierta
+            .as_ref()
+            .map(|cubierta| self.carpeta_de_imagenes(id).join(cubierta))
+            .filter(|cubierta| cubierta.is_file());
+        let portada = puesta.unwrap_or_else(|| self.carpeta_de(id).join("portada.jpg"));
         Ok(Ficha {
             id,
             titulo: fila.get("titulo")?,
@@ -223,6 +234,7 @@ impl Biblioteca {
             corregidas: fila.get("corregidas")?,
             pagina: fila.get("donde")?,
             portada: portada.is_file().then_some(portada),
+            cubierta,
         })
     }
 
@@ -656,6 +668,16 @@ impl Biblioteca {
         self.carpeta_de(id).join("imagenes")
     }
 
+    /// Qué imagen de [`Biblioteca::carpeta_de_imagenes`] se ve en la biblioteca. Sin ninguna, la foto
+    /// de la primera página.
+    pub fn guardar_cubierta(&self, id: IdLibro, cubierta: Option<&str>) -> Result<()> {
+        self.base.execute(
+            "UPDATE libro SET cubierta = ?2 WHERE id = ?1",
+            params![id.0, cubierta],
+        )?;
+        Ok(())
+    }
+
     pub fn guardar_dudas(&self, id: IdLibro, dudas: usize) -> Result<()> {
         self.base.execute(
             "UPDATE libro SET dudas = ?2 WHERE id = ?1",
@@ -1030,6 +1052,26 @@ mod pruebas {
         let ajustes = b.ajustes_de_exportar(id).unwrap();
         assert!(!ajustes.notas_al_final && ajustes.indice);
         assert_eq!(ajustes.margenes.interior, 25.0);
+    }
+
+    #[test]
+    fn la_portada_es_la_imagen_que_se_puso() {
+        let t = Temporal::nueva("cubierta");
+        let mut b = t.biblioteca();
+        let id = b.crear_de_fotos("Prueba", &[t.foto("1.png")]).unwrap();
+        fs::write(b.carpeta_de(id).join("portada.jpg"), "foto").unwrap();
+        let nombre = |b: &Biblioteca| {
+            let portada = b.ficha(id).unwrap().portada.unwrap();
+            portada.file_name().unwrap().to_str().unwrap().to_string()
+        };
+        b.guardar_cubierta(id, Some("1-1.jpg")).unwrap();
+        // Si la imagen se perdió, queda la foto.
+        assert_eq!(nombre(&b), "portada.jpg");
+        fs::create_dir_all(b.carpeta_de_imagenes(id)).unwrap();
+        fs::write(b.carpeta_de_imagenes(id).join("1-1.jpg"), "otra").unwrap();
+        assert_eq!(nombre(&t.biblioteca()), "1-1.jpg");
+        b.guardar_cubierta(id, None).unwrap();
+        assert_eq!(nombre(&b), "portada.jpg");
     }
 
     #[test]

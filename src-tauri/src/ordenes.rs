@@ -433,7 +433,10 @@ pub fn componer_vista(
         let turno = estado.pedir_vista(donde);
         // Componer tarda: el libro queda libre mientras tanto para seguir leyendo.
         let (mut edicion, cerca) = estado.con_el_libro(|libro| {
-            let cerca = pedido.lugar.map(|lugar| libro.cerca_de(lugar));
+            let cerca = pedido
+                .lugar
+                .map(|lugar| libro.cerca_de(lugar))
+                .transpose()?;
             Ok((libro.edicion(pedido.ajustes)?, cerca.unwrap_or_default()))
         })?;
         if let Some(titulo) = pedido.titulo.filter(|titulo| !titulo.is_empty()) {
@@ -470,7 +473,7 @@ pub fn lugar_en_vista(
     palabra: IdPalabra,
 ) -> Respuesta<LugarImpreso> {
     let buscar = || {
-        let cerca = estado.con_el_libro(|libro| Ok(libro.cerca_de(palabra)))?;
+        let cerca = estado.con_el_libro(|libro| libro.cerca_de(palabra))?;
         Ok(el_primero(&*estado.vista(turno)?, &cerca))
     };
     buscar().map_err(explicar)

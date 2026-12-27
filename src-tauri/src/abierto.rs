@@ -151,6 +151,8 @@ pub struct LibroAbierto {
     hojas: Vec<(f32, f32)>,
     /// Cuántas dudas dejó el OCR, antes de que alguien corrigiera algo.
     dudas_del_ocr: usize,
+    /// La imagen de la cubierta que ya sabe la biblioteca.
+    cubierta: Option<String>,
     /// Aumenta con cada cambio del texto.
     version: u64,
 }
@@ -183,6 +185,7 @@ impl LibroAbierto {
             vista: Vec::new(),
             hojas: Vec::new(),
             dudas_del_ocr: 0,
+            cubierta: ficha.cubierta.clone(),
             version: 0,
         };
         let mut fallidas = guardado.fallidas.into_iter().peekable();
@@ -202,6 +205,7 @@ impl LibroAbierto {
         }
         abierto.contar_dudas_del_ocr();
         abierto.mostrar(false)?;
+        abierto.guardar_cubierta()?;
         abierto.avisos.send(Aviso::Retomado {
             ficha,
             lugar: guardado.lugar,
@@ -261,7 +265,18 @@ impl LibroAbierto {
         abrir(&self.biblioteca)
             .guardar_revision(self.id, &cambios, contar_dudas(&self.vista))
             .context("La corrección se ve en pantalla, pero no se pudo guardar")?;
+        self.guardar_cubierta()?;
         Ok(self.version)
+    }
+
+    /// La biblioteca muestra la misma portada que va a llevar el libro.
+    fn guardar_cubierta(&mut self) -> Result<()> {
+        let cubierta = edicion::cubierta_reemplazada(&self.vista).map(str::to_string);
+        if cubierta != self.cubierta {
+            abrir(&self.biblioteca).guardar_cubierta(self.id, cubierta.as_deref())?;
+            self.cubierta = cubierta;
+        }
+        Ok(())
     }
 
     /// Pone otra imagen en lugar de la de la foto. La elegida se copia: la original no se toca.
@@ -457,23 +472,37 @@ impl LibroAbierto {
         abrir(&self.biblioteca).guardar_ajustes_de_exportar(self.id, ajustes)
     }
 
-    /// Los párrafos desde el de esta palabra hasta el último, y luego los de antes, del más cercano
-    /// al más lejano.
-    pub fn cerca_de(&self, palabra: IdPalabra) -> Vec<IdPalabra> {
+    /// Los párrafos en los que buscar esta palabra en el PDF: desde el suyo hasta el último, y luego
+    /// los de antes, del más cercano al más lejano.
+    pub fn cerca_de(&self, palabra: IdPalabra) -> Result<Vec<IdPalabra>> {
         let aqui = self
             .vista
             .iter()
             .position(|p| p.palabras.iter().any(|p| p.id == palabra))
             .unwrap_or(0);
         let (antes, despues) = self.vista.split_at(aqui);
+        // Lo de la cubierta no sale en el texto, porque ya está en la portada.
+        if let Some(suyo) = despues.first().filter(|p| p.lugar.pagina == 0)
+            && edicion::parece_portada(&self.vista)
+            && self.con_cubierta(
+                abrir(&self.biblioteca)
+                    .ajustes_de_exportar(self.id)?
+                    .cubierta,
+            )
+        {
+            return Ok(vec![suyo.id]);
+        }
         let parrafos = despues.iter().chain(antes.iter().rev());
-        parrafos.map(|p| p.id).collect()
+        Ok(parrafos.map(|p| p.id).collect())
     }
 
     fn portada(&self, cubierta: bool) -> Portada {
         match cubierta {
             true => Portada::Foto {
-                archivo: self.foto_de_la_hoja(0),
+                archivo: match edicion::cubierta_reemplazada(&self.vista) {
+                    Some(imagen) => self.imagenes.join(imagen),
+                    None => self.foto_de_la_hoja(0),
+                },
             },
             false => Portada::Letras,
         }

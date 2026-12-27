@@ -73,7 +73,24 @@
 }
 
 #if libro.portada.clase == "foto" {
-  page(margin: 0pt, image("portada.jpg", width: 100%, height: 100%, fit: "cover", alt: "Portada"))
+  let foto = image.with("portada.jpg", alt: "Portada")
+  let encuadre = libro.encuadre
+  page(
+    margin: 0pt,
+    if encuadre == none {
+      foto(width: 100%, height: 100%, fit: "cover")
+    } else {
+      let (ancho, alto, final) = if encuadre.a_los_lados {
+        (50%, 100%, right)
+      } else { (100%, 50%, bottom + left) }
+      place(top + left, rect(width: ancho, height: alto, fill: rgb(encuadre.antes)))
+      place(final, rect(width: ancho, height: alto, fill: rgb(encuadre.despues)))
+      align(
+        center + horizon,
+        if encuadre.a_los_lados { foto(height: 100%) } else { foto(width: 100%) },
+      )
+    },
+  )
   page(align(horizon, titulo-y-autor(black) + termina))
 } else {
   let papel = rgb("#f4efe3")

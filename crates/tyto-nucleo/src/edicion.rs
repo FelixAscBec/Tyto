@@ -241,14 +241,30 @@ fn letras_de(parrafo: &ParrafoRevisado, quitar: usize) -> Vec<Letras> {
 
 /// Si la primera página es una cubierta y no la primera página del texto.
 pub fn parece_portada(vista: &[ParrafoRevisado]) -> bool {
-    let palabras = vista
+    let palabras: usize = vista
         .iter()
         .take_while(|p| p.lugar.pagina == 0)
-        .flat_map(|p| &p.palabras)
-        .filter(|p| de_la_primera(p))
-        .count();
+        .map(|p| match p.tipo.es_recorte() {
+            // Una imagen cuenta igual aunque alguien la describa con muchas palabras.
+            true => 1,
+            false => p.palabras.iter().filter(|p| de_la_primera(p)).count(),
+        })
+        .sum();
     // Una página en blanco o que no se pudo leer no sirve de portada.
     palabras > 0 && palabras <= PALABRAS_DE_UNA_PORTADA
+}
+
+/// La imagen que alguien puso en la cubierta, en lugar de la de la foto.
+///
+/// Si la cubierta tiene varias, solo cuenta la más grande: cambiar el sello de la editorial no cambia
+/// la portada.
+pub fn cubierta_reemplazada(vista: &[ParrafoRevisado]) -> Option<&str> {
+    let principal = vista
+        .iter()
+        .filter(|p| p.lugar.pagina == 0 && p.tipo.es_recorte())
+        .max_by(|a, b| a.lugar.caja.area().total_cmp(&b.lugar.caja.area()))?;
+    let imagen = principal.imagen.as_deref()?;
+    parece_portada(vista).then_some(imagen)
 }
 
 fn de_la_primera(palabra: &PalabraRevisada) -> bool {
@@ -1015,6 +1031,25 @@ mod pruebas {
             assert_eq!(ver(&capitulos), ["[0] La plaza."]);
             assert_eq!(imagenes.len(), 1);
         }
+    }
+
+    #[test]
+    fn la_imagen_que_se_pone_en_la_cubierta_es_la_portada() {
+        let mut vista = crate::revision::pruebas::revisado(&["Sello", "Dibujo", "Elogio"]);
+        for (i, alto) in [(0, 50.0), (1, 900.0)] {
+            vista[i].tipo = Tipo::Imagen;
+            let caja = &mut vista[i].lugar.caja;
+            caja.y1 = caja.y0 + alto;
+        }
+        assert_eq!(cubierta_reemplazada(&vista), None);
+        vista[0].imagen = Some("sello.jpg".to_string());
+        assert_eq!(cubierta_reemplazada(&vista), None);
+        vista[1].imagen = Some("dibujo.jpg".to_string());
+        assert_eq!(cubierta_reemplazada(&vista), Some("dibujo.jpg"));
+        // Una imagen en la primera página del texto no es una portada.
+        let palabra = vista[2].palabras[0].clone();
+        vista[2].palabras = vec![palabra; PALABRAS_DE_UNA_PORTADA];
+        assert_eq!(cubierta_reemplazada(&vista), None);
     }
 
     #[test]

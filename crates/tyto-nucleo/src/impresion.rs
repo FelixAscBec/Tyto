@@ -11,7 +11,7 @@ use std::sync::LazyLock;
 use anyhow::{Context, Result, anyhow};
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
-use image::{DynamicImage, ImageEncoder, RgbImage, RgbaImage};
+use image::{DynamicImage, GenericImageView, ImageEncoder, RgbImage, RgbaImage};
 use serde::Serialize;
 use typst::diag::{FileError, FileResult, SourceDiagnostic};
 use typst::foundations::{Bytes, Datetime, Duration, Label, Selector, Smart, Value};
@@ -176,7 +176,57 @@ struct Datos<'a> {
     edicion: &'a Edicion,
     notas: Vec<NotasDeCapitulo<'a>>,
     diseno: Diseno,
+    /// Falta si la portada llena la página.
+    encuadre: Option<Encuadre>,
     solo_portada: bool,
+}
+
+/// Una portada que no tiene la forma de la página va completa, sin recortarle nada. Lo que sobra se
+/// pinta del color de sus orillas.
+#[derive(Debug, PartialEq, Serialize)]
+struct Encuadre {
+    /// Si lo que sobra queda a los lados, y no arriba y abajo.
+    a_los_lados: bool,
+    antes: String,
+    despues: String,
+}
+
+impl Encuadre {
+    /// Hasta aquí se puede recortar para llenar la página sin que se note.
+    const SE_CONSERVA: f32 = 0.85;
+
+    /// `forma` es el ancho de la página entre su alto.
+    fn de(imagen: &RgbImage, forma: f32) -> Option<Self> {
+        let (ancho, alto) = imagen.dimensions();
+        let suya = ancho as f32 / alto as f32;
+        if (suya / forma).min(forma / suya) >= Self::SE_CONSERVA {
+            return None;
+        }
+        let a_los_lados = suya < forma;
+        let grueso = |largo: u32| (largo / 50).max(1);
+        let color = |x: u32, y: u32, ancho: u32, alto: u32| {
+            let mut suma = [0u64; 3];
+            for (_, _, punto) in imagen.view(x, y, ancho, alto).pixels() {
+                for (total, canal) in suma.iter_mut().zip(punto.0) {
+                    *total += u64::from(canal);
+                }
+            }
+            let [r, g, b] = suma.map(|total| total / u64::from(ancho * alto));
+            format!("#{r:02x}{g:02x}{b:02x}")
+        };
+        let (antes, despues) = if a_los_lados {
+            let g = grueso(ancho);
+            (color(0, 0, g, alto), color(ancho - g, 0, g, alto))
+        } else {
+            let g = grueso(alto);
+            (color(0, 0, ancho, g), color(0, alto - g, ancho, g))
+        };
+        Some(Self {
+            a_los_lados,
+            antes,
+            despues,
+        })
+    }
 }
 
 /// Lo que se eligió, en las medidas de Typst.
@@ -210,6 +260,14 @@ impl Taller {
             ajustes.hoja
         };
         let (ancho, alto) = hoja.medidas();
+        let encuadre = match &edicion.portada {
+            Portada::Foto { archivo } => {
+                let foto =
+                    image::open(archivo).context("No se pudo abrir la foto de la portada")?;
+                Encuadre::de(&foto.into_rgb8(), ancho / alto)
+            }
+            Portada::Letras => None,
+        };
         Ok(Self {
             biblioteca: LazyHash::new(<Library as LibraryExt>::default()),
             letras: LazyHash::new(FontBook::from_fonts(LETRAS.iter())),
@@ -223,6 +281,7 @@ impl Taller {
                     letra: ajustes.letra.nombre(),
                     entre_renglones: ajustes.interlineado.espacio(),
                 },
+                encuadre,
                 solo_portada,
             })?),
             portada: match &edicion.portada {
@@ -510,6 +569,54 @@ mod pruebas {
         assert_eq!(despues.lugar_de(id(1)), Some(uno));
         assert_eq!(despues.lugar_de(id(2)).unwrap().pagina, 3);
         assert_eq!(despues.lugar_de(id(999)), None);
+    }
+
+    #[test]
+    fn una_portada_de_otra_forma_va_completa() {
+        let pagina = 140.0 / 210.0;
+        let de = |ancho, alto| {
+            let mitades = RgbImage::from_fn(ancho, alto, |x, y| {
+                let primera = if ancho < alto {
+                    x < ancho / 2
+                } else {
+                    y < alto / 2
+                };
+                image::Rgb(if primera { [255, 0, 0] } else { [0, 0, 255] })
+            });
+            Encuadre::de(&mitades, pagina)
+        };
+        let con = |a_los_lados| {
+            Some(Encuadre {
+                a_los_lados,
+                antes: "#ff0000".to_string(),
+                despues: "#0000ff".to_string(),
+            })
+        };
+        // La foto de un celular se recorta un poco, y nadie lo nota.
+        assert_eq!(de(300, 400), None);
+        assert_eq!(de(400, 400), con(false));
+        assert_eq!(de(100, 400), con(true));
+    }
+
+    #[test]
+    fn dibuja_la_portada_que_se_puso() {
+        let archivo = std::env::temp_dir().join(format!("tyto-portada-{}.jpg", std::process::id()));
+        RgbImage::from_pixel(60, 60, image::Rgb([200, 30, 30]))
+            .save(&archivo)
+            .unwrap();
+        let mut edicion = libro(AjustesDeExportar::default());
+        edicion.portada = Portada::Foto {
+            archivo: archivo.clone(),
+        };
+        let vista = VistaPrevia::componer(&edicion);
+        let _ = fs::remove_file(&archivo);
+        let png = vista.unwrap().pagina(1, 140).unwrap();
+        let imagen = image::load_from_memory(&png).unwrap().into_rgb8();
+        // Cuadrada, y lo de arriba y abajo de su color.
+        for y in [2, 105, 207] {
+            let [r, g, _] = imagen.get_pixel(70, y).0;
+            assert!(r > 190 && g < 45, "{y}: {:?}", imagen.get_pixel(70, y));
+        }
     }
 
     #[test]

@@ -191,7 +191,8 @@ export function cerrar() {
 function ponerMotivo({ id, duda }: Palabra) {
   const recorte = texto.nombreDeRecorte(texto.tipoDe(id));
   if (recorte) {
-    motivo.textContent = `${recorte}. Saldrá como está en la foto. Si la describes, también servirá a quien no puede verla.`;
+    const cual = texto.parrafoCon(id)?.reemplazada ? "la que pusiste" : "como está en la foto";
+    motivo.textContent = `${recorte}. Saldrá ${cual}. Si la describes, también servirá a quien no puede verla.`;
   } else if (detalle?.original) {
     motivo.textContent = `El OCR leyó «${detalle.original}».`;
   } else if (duda?.clase === "desconocida") {

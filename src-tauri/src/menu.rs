@@ -17,6 +17,8 @@ pub fn crear(app: &App) -> tauri::Result<Menu<tauri::Wry>> {
             None::<&str>,
         )?)
         .separator()
+        .item(&propio("configuracion", "Configuración…", "Cmd+,")?)
+        .separator()
         .item(&PredefinedMenuItem::hide(app, Some("Ocultar Tyto"))?)
         .item(&PredefinedMenuItem::hide_others(
             app,

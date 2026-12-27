@@ -29,6 +29,9 @@ export function agregar(hoja: Hoja) {
   paginas.append(crear("figure", {}, marco, pie));
 }
 
+/** Qué página del original es una hoja. */
+export const numeroDe = (hoja: number) => hojas[hoja]?.hoja.pagina ?? hoja + 1;
+
 export function agregarFallo(pagina: number, mensaje: string) {
   const pie = crear("figcaption", { className: "fallo" }, `Página ${pagina}: ${mensaje}`);
   paginas.append(crear("figure", {}, pie));
@@ -51,6 +54,12 @@ export function marcar(lugares: Lugar[]) {
     return [marca];
   });
   if (marcas[0]) mostrar(marcas[0], lado);
+}
+
+/** Vuelve a la palabra marcada, si se marcó cuando las páginas no se veían. */
+export function acercarMarca() {
+  const marca = paginas.querySelector(".marca");
+  if (marca) mostrar(marca, lado);
 }
 
 /** Un pedazo ampliado de la foto con la palabra y un poco de lo que la rodea. */

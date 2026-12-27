@@ -210,6 +210,7 @@ dialog form {
 dialog label:not(.opcion) {
   display: grid;
   gap: 4px;
+  align-content: start;
 }
 
 dialog form {
@@ -252,10 +253,52 @@ dialog form {
   white-space: pre-wrap;
 }
 
-/* Exportar */
+/* Configuración y exportar */
 
+#configuracion,
+#exportacion {
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+}
+
+#configuracion form,
 #exportacion form {
-  width: 440px;
+  width: auto;
+}
+
+.columnas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px 32px;
+}
+
+.columna {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+  /* En la ventana más angosta también caben las dos. */
+  width: clamp(300px, 50vw - 56px, 370px);
+}
+
+.columna h3,
+.columna > legend {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.columna h3:not(:first-child) {
+  margin-top: 8px;
+}
+
+.columna select,
+.columna input:not([type="checkbox"], [type="radio"]) {
+  width: 100%;
+}
+
+[data-diseno] {
+  display: grid;
+  gap: 14px;
 }
 
 fieldset {
@@ -263,12 +306,188 @@ fieldset {
   gap: 6px;
   border: 0;
   padding: 0;
+  min-width: 0;
 }
 
 legend {
   padding: 0;
   margin-bottom: 6px;
 }
+
+.con-hojas {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+.hojas {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.hojas div {
+  position: relative;
+  height: 112px;
+  background: #ffffff;
+  border: 1px solid #b9b5c4;
+}
+
+.hojas div:first-child {
+  border-right-style: dashed;
+}
+
+.hojas div:last-child {
+  border-left: 0;
+}
+
+/* El lugar del texto, como renglones. */
+.hojas i {
+  position: absolute;
+  background: repeating-linear-gradient(#6631d7 0 1.5px, transparent 1.5px 5px);
+  opacity: 0.55;
+}
+
+.pares {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 12px;
+}
+
+/* Sobre papel blanco, también con la ventana oscura. */
+.muestra {
+  grid-column: 1 / -1;
+  width: 100%;
+  aspect-ratio: 230 / 58;
+  background: #ffffff;
+  border: 1px solid #b9b5c4;
+  border-radius: 6px;
+}
+
+.pares .ayuda {
+  grid-column: 1 / -1;
+}
+
+.pares .ayuda:empty {
+  display: none;
+}
+
+.opciones {
+  display: grid;
+  gap: 8px;
+}
+
+#fallo-al-configurar:empty {
+  display: none;
+}
+
+/* Si la ventana es baja, los botones se quedan a la vista. */
+.acciones {
+  position: sticky;
+  bottom: -24px;
+  margin: 0 -24px -24px;
+  padding: 12px 24px 24px;
+  background: var(--fondo);
+}
+
+/* Vista previa */
+
+#vista[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: calc(100vw - 32px);
+  height: calc(100vh - 32px);
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+}
+
+#vista header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--linea);
+  font-size: 14px;
+}
+
+#vista h2 {
+  font-size: 18px;
+}
+
+#vista-estado {
+  flex: 1;
+}
+
+[data-visor="lugar"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-visor="pagina"] {
+  width: 72px;
+}
+
+#vista header button {
+  padding: 8px 14px;
+}
+
+#vista header .grupo button[aria-pressed="true"] {
+  color: var(--sobre-marca);
+  background: var(--marca);
+  border-color: var(--marca);
+}
+
+.impresas {
+  display: grid;
+  grid-template-columns: var(--ancho);
+  grid-auto-rows: var(--alto);
+  /* Si las páginas no caben de lado, que se pueda llegar a su orilla izquierda. */
+  justify-content: safe center;
+  row-gap: 36px;
+  padding: 24px;
+  overflow: auto;
+  background: light-dark(#e6e3ec, #0c0a10);
+}
+
+.impresas:focus-visible {
+  outline-offset: -3px;
+}
+
+/* Un libro abierto: la portada va sola, a la derecha. */
+.impresas.dobles {
+  grid-template-columns: var(--ancho) var(--ancho);
+}
+
+.impresas.dobles figure:first-child {
+  grid-column: 2;
+}
+
+.impresas figure {
+  position: relative;
+  background: #ffffff;
+  box-shadow: 0 1px 6px rgb(0 0 0 / 28%);
+}
+
+.impresas img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* El doblez entre dos páginas. Va encima: un borde encogería la página un píxel, y se vería borrosa. */
+.impresas.dobles figure:nth-child(even)::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 1px;
+  background: #d5d1dd;
+}
+
+/* Exportar */
 
 #capitulos {
   max-height: 140px;
@@ -384,8 +603,9 @@ legend {
 #lectura > header {
   grid-column: 1 / -1;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
+  gap: 10px 16px;
   padding: 10px 20px;
   border-bottom: 1px solid var(--linea);
 }
@@ -400,10 +620,25 @@ legend {
 }
 
 #avance,
-#cuenta {
+#dudas {
   color: var(--tinta-suave);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+#dudas {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+#cuenta {
+  color: var(--tinta);
+}
+
+#avance-dudas {
+  width: 110px;
+  accent-color: var(--marca);
 }
 
 #avance {
@@ -449,23 +684,85 @@ legend {
   padding: 6px 10px;
 }
 
-#texto {
+.herramientas select {
+  max-width: 150px;
+  padding: 6px 8px;
+}
+
+/* Sus botones se acomodan en el renglón como los demás. */
+#formato > .fila {
+  display: contents;
+}
+
+/* Botones que van juntos porque son opciones de lo mismo. */
+.grupo {
+  display: flex;
+}
+
+.grupo button {
+  border-radius: 0;
+}
+
+.grupo button:not(:first-child) {
+  margin-left: -1px;
+}
+
+.grupo button:first-child {
+  border-radius: 8px 0 0 8px;
+}
+
+.grupo button:last-child {
+  border-radius: 0 8px 8px 0;
+}
+
+.grupo button:hover,
+.grupo button[aria-pressed="true"] {
+  position: relative;
+}
+
+.herramientas button[aria-pressed="true"] {
+  color: var(--sobre-marca);
+  background: var(--marca);
+  border-color: var(--marca);
+}
+
+.herramientas svg {
+  display: block;
+  width: 16px;
+  height: 18px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.6;
+}
+
+#cuantas-notas:not(:empty) {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
+}
+
+.escrito {
   flex: 1;
+  /* Sin esto, un párrafo largo no deja que la lista se desplace. */
+  min-height: 0;
+  outline: none;
   overflow-y: auto;
   padding: 20px max(28px, (100% - 66ch) / 2) 48px;
   font-family: "Iowan Old Style", "Palatino Linotype", Palatino, "Noto Serif", Georgia, serif;
-  font-size: 18px;
+  /* Se elige en la configuración. */
+  font-size: var(--letra, 18px);
   line-height: 1.6;
 }
 
 /* En un libro largo, solo se dibujan los párrafos que se ven. */
-#texto > * {
+.escrito > * {
   content-visibility: auto;
   contain-intrinsic-block-size: auto 90px;
 }
 
-#texto h2,
-#texto h3 {
+.escrito h2,
+.escrito h3,
+.escrito h4,
+.escrito h5 {
   line-height: 1.3;
   text-align: center;
   margin: 1.6em 0 0.8em;
@@ -473,59 +770,186 @@ legend {
   padding-block: 5px;
 }
 
-#texto p {
+.escrito h4 {
+  font-size: 1em;
+  font-style: italic;
+  font-weight: normal;
+}
+
+.escrito h5 {
+  font-size: 1em;
+  font-weight: normal;
+}
+
+.escrito p {
+  text-align: justify;
   text-indent: 1.4em;
   overflow-wrap: break-word;
 }
 
-#texto .pie_de_foto {
-  font-size: 15px;
+.escrito .pie_de_foto {
+  font-size: 0.84em;
   font-style: italic;
   text-align: center;
   text-indent: 0;
 }
 
-#texto .nota {
-  font-size: 15px;
+.escrito .nota {
+  font-size: 0.89em;
   text-indent: 0;
-  color: var(--tinta-suave);
-  border-left: 2px solid var(--linea);
-  padding-left: 12px;
-  margin: 10px 0;
+  margin: 0 0 14px;
 }
 
-#texto img {
+/* No es parte del texto: no se puede seleccionar ni borrar. */
+.escrito .nota::before {
+  content: attr(data-pagina);
+  display: block;
+  color: var(--tinta-suave);
+  font: 12px system-ui, sans-serif;
+}
+
+/* Tampoco es parte del texto. */
+.escrito .salto:not(img)::before {
+  content: "Salto de página";
+  display: block;
+  margin: 22px 0 14px;
+  color: var(--marca);
+  background:
+    linear-gradient(var(--fondo), var(--fondo)) center / 128px 100% no-repeat,
+    repeating-linear-gradient(90deg, var(--marca) 0 6px, transparent 6px 12px) center / 100% 1px no-repeat;
+  font: 12px / 1.5 system-ui, sans-serif;
+  text-align: center;
+  text-indent: 0;
+}
+
+#notas:empty::before {
+  content: "Aquí van las notas al pie, separadas del texto. Si Tyto dejó alguna entre los párrafos, cámbiala a «Nota al pie» para traerla.";
+  display: block;
+  max-width: 44ch;
+  margin: 12vh auto 0;
+  color: var(--tinta-suave);
+  font: 15px / 1.5 system-ui, sans-serif;
+  text-align: center;
+}
+
+/* Lo que elige quien edita. */
+.escrito .izquierda {
+  text-align: left;
+}
+
+.escrito .centro {
+  text-align: center;
+  text-indent: 0;
+}
+
+.escrito .derecha {
+  text-align: right;
+  text-indent: 0;
+}
+
+.escrito .justificado {
+  text-align: justify;
+}
+
+.escrito .sangria-primera {
+  text-indent: 1.4em;
+}
+
+.escrito .sangria-ninguna {
+  text-indent: 0;
+}
+
+.escrito .sangria-bloque {
+  margin-inline: 2em;
+  text-indent: 0;
+}
+
+.escrito .espacio {
+  margin-top: 1.6em;
+}
+
+.escrito .cursiva {
+  font-style: italic;
+}
+
+.escrito .negrita {
+  font-weight: 700;
+}
+
+/* Safari borra en otro párrafo si el del cursor no está dibujado. */
+.escrito.editable > * {
+  content-visibility: visible;
+}
+
+.escrito.editable {
+  /* Un espacio al final se tiene que ver mientras se escribe. */
+  white-space: pre-wrap;
+  caret-color: var(--marca);
+}
+
+.escrito.editable [data-id]:not(img) {
+  cursor: text;
+}
+
+.escrito img {
   display: block;
   max-width: 100%;
   max-height: 60vh;
+  object-fit: contain;
   margin: 20px auto;
 }
 
-#texto [data-id] {
+/* Dentro de una imagen no cabe un letrero: lleva solo la línea. */
+.escrito img.salto {
+  padding-top: 20px;
+  border-top: 1px dashed var(--marca);
+  border-radius: 0;
+}
+
+.escrito img.izquierda {
+  margin-left: 0;
+}
+
+.escrito img.derecha {
+  margin-right: 0;
+}
+
+.escrito [data-id] {
   cursor: pointer;
   border-radius: 3px;
 }
 
 /* El color no es la única señal: lo desconocido va ondulado y la letra dudosa, subrayada. */
-#texto .desconocida {
+.escrito .desconocida {
   background: var(--desconocida);
   color: var(--tinta);
   text-decoration: underline wavy var(--desconocida-linea) 1px;
   text-underline-offset: 4px;
 }
 
-#texto .letras,
-#texto .signo {
+.escrito .letras,
+.escrito .signo,
+.escrito .llamada {
   background: var(--dudosa);
   color: var(--tinta);
 }
 
-#texto .letras u {
+.escrito .letras u {
   text-decoration: underline var(--dudosa-linea) 3px;
   text-underline-offset: 4px;
 }
 
-#texto .elegida {
+.escrito .elevada {
+  color: var(--marca);
+  font-family: system-ui, sans-serif;
+  font-style: normal;
+}
+
+.escrito .elevada.pegada {
+  margin-right: 0.3em;
+}
+
+.escrito .elegida {
   outline: 3px solid var(--marca);
   outline-offset: 1px;
 }
@@ -539,6 +963,29 @@ legend {
   border-top: 1px solid var(--linea);
   background: var(--panel);
   font-size: 14px;
+}
+
+#mesa .icono {
+  padding: 7px 12px;
+}
+
+#mesa .icono.principal {
+  padding-inline: 20px;
+}
+
+#mesa .icono svg {
+  display: block;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#mesa .icono.principal svg {
+  stroke-width: 2.2;
 }
 
 #mesa > .fila:first-child {
@@ -590,12 +1037,53 @@ select {
 
 /* Páginas */
 
+#lado-derecho {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-left: 1px solid var(--linea);
+}
+
 #lado-paginas,
 #busqueda {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 20px 28px 48px;
   background: var(--panel);
+}
+
+#busqueda {
   border-left: 1px solid var(--linea);
+}
+
+#lado-vista {
+  flex: 1;
+  min-height: 0;
+}
+
+/* Sus botones se acomodan en el renglón como los demás. */
+#herramientas-vista {
+  display: contents;
+}
+
+#herramientas-vista p:empty {
+  display: none;
+}
+
+/* Igual de alto que los botones, para que la barra no crezca al cambiar de vista. */
+#herramientas-vista input {
+  padding-block: 4px;
+}
+
+/* Dónde quedó el párrafo en el que se trabaja. Va en el margen, y no sale en el PDF. */
+.aqui {
+  position: absolute;
+  left: 2%;
+  width: 4px;
+  height: 2.2%;
+  border-radius: 2px;
+  background: var(--marca-en-foto);
 }
 
 #paginas {

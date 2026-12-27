@@ -7,7 +7,7 @@ import type { Coincidencia, Consulta } from "./tipos";
 const MAXIMO = 300;
 
 const panel = porId("busqueda");
-const paginas = porId("lado-paginas");
+const derecho = porId("lado-derecho");
 const abridor = porId<HTMLButtonElement>("abrir-busqueda");
 const buscado = porId<HTMLInputElement>("buscar");
 const nuevo = porId<HTMLInputElement>("reemplazar");
@@ -40,7 +40,7 @@ const elegidas = () =>
 
 export function abrir() {
   panel.hidden = false;
-  paginas.hidden = true;
+  derecho.hidden = true;
   abridor.setAttribute("aria-expanded", "true");
   buscado.focus();
   buscado.select();
@@ -49,7 +49,7 @@ export function abrir() {
 
 export function cerrar() {
   panel.hidden = true;
-  paginas.hidden = false;
+  derecho.hidden = false;
   abridor.setAttribute("aria-expanded", "false");
 }
 

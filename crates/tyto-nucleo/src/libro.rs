@@ -8,7 +8,7 @@ use image::RgbImage;
 use image::imageops::crop_imm;
 use serde::{Deserialize, Serialize};
 
-use crate::disposicion::{Bloque, Disposicion, Tipo, repartir};
+use crate::disposicion::{Bloque, Disposicion, Tipo, repartir, rescatar_notas};
 use crate::dudas::{Diccionario, sin_puntuacion};
 use crate::ocr::{Ajustes, Caja, Lector, renglones_perdidos};
 use crate::parrafos::{PRIMER_RECORTE, Parrafo, armar, contar_palabras, contar_sangrias};
@@ -92,7 +92,8 @@ impl Libro {
 
     /// Suma una página. Devuelve desde qué párrafo cambió el libro: el último de la página
     /// anterior puede seguir en esta.
-    pub fn agregar(&mut self, bloques: Vec<Bloque>, diccionario: &Diccionario) -> usize {
+    pub fn agregar(&mut self, mut bloques: Vec<Bloque>, diccionario: &Diccionario) -> usize {
+        rescatar_notas(&mut bloques);
         let (largos, con_sangria) = contar_sangrias(&bloques);
         self.bloques_largos += largos;
         self.con_sangria += con_sangria;

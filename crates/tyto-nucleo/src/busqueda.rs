@@ -5,6 +5,7 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
+use crate::llamadas::es_elevada;
 use crate::parrafos::IdPalabra;
 use crate::revision::ParrafoRevisado;
 
@@ -134,7 +135,8 @@ fn lugares(parrafos: &[ParrafoRevisado], consulta: &Consulta) -> Vec<Lugar> {
         let mut i = 0;
         while i + buscado.len() <= letras.len() {
             let fin = i + buscado.len();
-            let pegada = |lado: Option<&char>| lado.is_some_and(|c| c.is_alphanumeric());
+            let pegada =
+                |lado: Option<&char>| lado.is_some_and(|c| c.is_alphanumeric() && !es_elevada(*c));
             let completa =
                 !pegada(i.checked_sub(1).and_then(|k| letras.get(k))) && !pegada(letras.get(fin));
             if letras[i..fin] == buscado[..] && (completa || !consulta.palabra_completa) {

@@ -8,7 +8,9 @@ p {
 }
 
 h1,
-h2 {
+h2,
+h3,
+h4 {
   text-align: center;
   line-height: 1.25;
   hyphens: none;
@@ -25,6 +27,64 @@ h2 {
   break-after: avoid;
 }
 
+h3,
+h4 {
+  margin: 1.5em 0 0.8em;
+  font-size: 1em;
+  break-after: avoid;
+}
+
+h3 {
+  font-style: italic;
+}
+
+h4 {
+  font-weight: normal;
+}
+
+/* Lo que eligió quien revisó el libro. */
+.izquierda {
+  text-align: left;
+}
+
+.centro {
+  text-align: center;
+  text-indent: 0;
+}
+
+.derecha {
+  text-align: right;
+  text-indent: 0;
+}
+
+.justificado {
+  text-align: justify;
+}
+
+.con-sangria {
+  text-indent: 1.3em;
+}
+
+.sin-sangria {
+  text-indent: 0;
+}
+
+.bloque {
+  margin-left: 1.8em;
+  margin-right: 1.8em;
+  text-indent: 0;
+}
+
+p.espacio {
+  margin-top: 1.4em;
+}
+
+/* Los lectores más viejos solo entienden la primera. */
+.salto {
+  page-break-before: always;
+  break-before: page;
+}
+
 .llamada {
   font-size: 0.7em;
   line-height: 0;
@@ -39,12 +99,14 @@ h2 {
 }
 
 .notas p,
+.nota p,
 .nota-suelta p {
   font-size: 0.85em;
   text-indent: 0;
 }
 
-.notas aside {
+.notas aside,
+.nota {
   margin-bottom: 0.6em;
 }
 

@@ -4,8 +4,11 @@ import { open } from "@tauri-apps/plugin-dialog";
 import "./acerca";
 import * as biblioteca from "./biblioteca";
 import * as busqueda from "./busqueda";
+import * as configuracion from "./configuracion";
+import * as editor from "./editor";
 import * as exportacion from "./exportacion";
 import { buscar, crear } from "./dom";
+import * as lado from "./lado";
 import * as orden from "./orden";
 import * as paginas from "./paginas";
 import * as revision from "./revision";
@@ -42,6 +45,7 @@ function mostrar(vista: "biblioteca" | "lectura" | "orden") {
 }
 
 async function irALaBiblioteca() {
+  await editor.guardar();
   await biblioteca.actualizar();
   mostrar("biblioteca");
 }
@@ -51,12 +55,16 @@ async function abrirLibro(id: number) {
   nombre.textContent = biblioteca.titulo(id);
   if (id === abierto) {
     mostrar("lectura");
+    // El título o el autor pudieron cambiarse en la biblioteca.
+    lado.cambio();
     return;
   }
+  await editor.editar(false);
   abierto = id;
   const este = ++turno;
   biblioteca.nadieLee();
   revision.empezar();
+  lado.empezar();
   busqueda.cerrar();
   avance.textContent = "Abriendo el libro…";
   barra.hidden = pausa.hidden = agregarPaginas.hidden = exportar.hidden = true;
@@ -83,7 +91,7 @@ function atender(aviso: Aviso) {
     case "retomado":
       agregarPaginas.hidden = exportar.hidden = false;
       ponerAvance(aviso.ficha, false);
-      if (aviso.lugar !== null) revision.senalar(aviso.lugar);
+      void retomar(aviso.lugar);
       break;
     case "avance":
       ponerAvance(aviso.ficha, aviso.leyendo);
@@ -106,10 +114,21 @@ function atender(aviso: Aviso) {
   }
 }
 
+/** Deja el libro listo para seguir donde se quedó, de la manera que se eligió. */
+async function retomar(lugar: number | null) {
+  const editar = configuracion.configuracion()?.al_abrir === "editar";
+  if (editar) await editor.editar(true);
+  if (lugar === null) return;
+  // Al editar, además de señalar la palabra, pone ahí el cursor.
+  if (editar) await revision.elegir(lugar);
+  else revision.senalar(lugar);
+}
+
 function ponerAvance(nueva: Ficha, sigue: boolean) {
   leyendo = sigue;
   ficha = nueva;
   exportar.disabled = ficha.leidas === ficha.fallidas;
+  lado.permitir(!exportar.disabled);
   const falta = ficha.leidas < ficha.paginas;
   nombre.textContent = ficha.titulo;
   avance.title = "";
@@ -117,7 +136,7 @@ function ponerAvance(nueva: Ficha, sigue: boolean) {
   barra.max = ficha.paginas;
   barra.value = ficha.leidas;
   pausa.disabled = false;
-  pausa.textContent = leyendo ? "Pausar" : "Seguir leyendo";
+  pausa.textContent = leyendo ? "Pausar" : ficha.leidas === 0 ? "Empezar a leer" : "Seguir leyendo";
   // Al terminar la última página, la lectura sigue abierta un momento.
   if (leyendo && falta) avance.textContent = `Leyendo la página ${ficha.leidas + 1} de ${ficha.paginas}`;
   else if (falta) avance.textContent = `Leídas ${ficha.leidas} de ${ficha.paginas} páginas`;
@@ -189,12 +208,21 @@ agregarPaginas.addEventListener("click", async () => {
   }
 });
 
-exportar.addEventListener("click", async () => {
+async function exportarLibro() {
   if (!ficha) return;
+  await editor.guardar();
   const datos = await exportacion.abrir(ficha);
   // El título y el autor se pudieron cambiar ahí.
   if (ficha) ponerAvance({ ...ficha, ...datos }, leyendo);
+  // Y también el diseño.
+  lado.cambio();
   await biblioteca.actualizar();
+}
+
+exportar.addEventListener("click", () => void exportarLibro());
+lado.cuandoSeExporte(() => {
+  exportacion.ponerFormato("pdf");
+  void exportarLibro();
 });
 
 biblioteca.empezar(
@@ -205,7 +233,14 @@ biblioteca.empezar(
     turno++;
   },
 );
-void irALaBiblioteca();
+configuracion.cuandoCambie(({ formato }) => {
+  exportacion.ponerFormato(formato);
+  lado.cambio();
+});
+void configuracion
+  .cargar()
+  .catch((error) => biblioteca.decir(String(error)))
+  .then(irALaBiblioteca);
 
 void getCurrentWebview().onDragDropEvent(({ payload }) => {
   estante.classList.toggle("soltar", payload.type === "enter" || payload.type === "over");

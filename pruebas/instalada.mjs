@@ -1,5 +1,5 @@
-// Prueba la app ya instalada, como la usaría una persona: suelta dos fotos, espera a que se lean,
-// acepta una palabra y exporta. Sirve en Windows y Linux; en macOS no se puede manejar la ventana.
+// Prueba la app ya instalada, como la usaría una persona: cambia la configuración, suelta dos fotos,
+// espera a que se lean, corrige, edita, mira cómo queda y exporta. Sirve en Windows y Linux; en macOS no se puede manejar la ventana.
 //
 //   node pruebas/instalada.mjs <ejecutable> <carpeta donde deja las capturas y los libros>
 import { spawn } from "node:child_process";
@@ -74,6 +74,12 @@ async function abrirEnWindows() {
       return result.value;
     },
     capturar: async () => (await orden("Page.captureScreenshot", { format: "png" })).data,
+    escribir: (text) => orden("Input.insertText", { text }),
+    async pulsarEnter() {
+      const tecla = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 };
+      await orden("Input.dispatchKeyEvent", { type: "keyDown", text: "\r", ...tecla });
+      await orden("Input.dispatchKeyEvent", { type: "keyUp", ...tecla });
+    },
     async cerrar() {
       canal.close();
       app.kill();
@@ -103,6 +109,19 @@ async function abrirEnLinux() {
   });
   const sesion = `/session/${sessionId}`;
   await enviar(`${sesion}/timeouts`, { script: 120_000 });
+  const teclear = (texto) =>
+    enviar(`${sesion}/actions`, {
+      actions: [
+        {
+          type: "key",
+          id: "teclado",
+          actions: [...texto].flatMap((value) => [
+            { type: "keyDown", value },
+            { type: "keyUp", value },
+          ]),
+        },
+      ],
+    });
   return {
     async evaluar(codigo) {
       const { bien, mal } = await enviar(`${sesion}/execute/async`, {
@@ -114,6 +133,9 @@ async function abrirEnLinux() {
       return bien;
     },
     capturar: async () => (await pedir(`${sesion}/screenshot`)).value,
+    escribir: teclear,
+    // Así nombra WebDriver la tecla Enter.
+    pulsarEnter: () => teclear("\uE007"),
     async cerrar() {
       await pedir(sesion, { method: "DELETE" }).catch(() => {});
       manejador.kill();
@@ -149,6 +171,35 @@ try {
     "Trae las licencias",
   );
 
+  const oscura = () => evaluar(`return matchMedia("(prefers-color-scheme: dark)").matches`);
+  const configurar = async (cambios) => {
+    await pulsar("abrir-configuracion");
+    await evaluar(`const campos = document.querySelector("#configuracion form").elements;
+      for (const [nombre, valor] of Object.entries(${JSON.stringify(cambios)})) campos[nombre].value = valor`);
+    if (cambios.apariencia === "oscura") await capturar("2-configuracion");
+    await evaluar(`document.querySelector("#configuracion [type=submit]").click()`);
+    await insistir("guardar la configuración", 10, async () => !(await evaluar(`return ${aLaVista("configuracion")}`)));
+  };
+  await configurar({ apariencia: "oscura", letra_en_pantalla: "21", tamano: "12" });
+  await insistir("poner oscura la ventana", 10, oscura);
+  await configurar({ apariencia: "clara" });
+  await insistir("poner clara la ventana", 10, async () => !(await oscura()));
+  comprobar(true, "Cambia la apariencia desde la configuración");
+
+  await pulsar("abrir-configuracion");
+  const enElDiseno = (que) =>
+    evaluar(`return document.querySelector("#configuracion [data-diseno]").querySelector${que}`);
+  await insistir("mostrar unos renglones con la letra del PDF", 20, () =>
+    enElDiseno(`("[data-muestra]").naturalWidth > 0`),
+  );
+  // Las de GitHub con Linux casi no traen.
+  const instaladas = (await app("letras_instaladas")).length;
+  comprobar(
+    (await enElDiseno(`All("[data-instaladas] option").length`)) === instaladas,
+    `Ofrece las letras de la computadora: ${instaladas}`,
+  );
+  await pulsar("cancelar-configuracion");
+
   await app("plugin:event|emit", {
     event: "tauri://drag-drop",
     payload: { paths: FOTOS, position: { x: 100, y: 100 } },
@@ -158,7 +209,7 @@ try {
       return ${aLaVista("orden")} && fotos.length === 2 && fotos.every((f) => f.naturalWidth > 0)`),
   );
   comprobar(true, "Ordena las fotos que se sueltan en la ventana");
-  await capturar("2-orden");
+  await capturar("3-orden");
 
   const inicio = Date.now();
   await evaluar(`document.getElementById("titulo-nuevo").value = "Muestra"`);
@@ -172,6 +223,12 @@ try {
   comprobar(avance === "2 páginas", `Lee las páginas: «${avance}»`);
   const texto = await evaluar(`return document.getElementById("texto").textContent`);
   comprobar(texto.includes("olía a barniz y a lluvia vieja"), "El texto es el de la foto");
+  comprobar(
+    texto.includes("humor.¹") && (await evaluar(`return document.getElementById("notas").textContent`)).startsWith("¹ "),
+    "Pone la llamada de la nota como un número elevado",
+  );
+  const letra = await evaluar(`return getComputedStyle(document.getElementById("texto")).fontSize`);
+  comprobar(letra === "21px", "El texto se ve del tamaño que se eligió");
   await insistir("mostrar las fotos de las páginas", 20, () =>
     evaluar(`const fotos = [...document.querySelectorAll("#paginas img")];
       return fotos.length === 2 && fotos.some((f) => f.naturalWidth > 0)`),
@@ -182,18 +239,99 @@ try {
   const dudas = await cuenta();
   await pulsar("siguiente");
   await insistir("abrir la mesa de corrección", 10, () => evaluar(`return ${aLaVista("mesa")}`));
-  await capturar("3-revision");
+  await capturar("4-revision");
   await pulsar("guardar");
   await insistir("quitar la duda revisada", 10, async () => (await cuenta()) < dudas);
   comprobar(true, `Revisa una duda: había ${dudas} y quedan ${await cuenta()}`);
 
+  // El editor, con el teclado: un párrafo nuevo detrás del segundo, que luego será un título.
+  await pulsar("modo-editar");
+  const parrafos = () =>
+    evaluar(`return [...document.getElementById("texto").children].map((e) => [e.localName, e.textContent])`);
+  const antes = await parrafos();
+  await evaluar(`const texto = document.getElementById("texto");
+    texto.focus();
+    getSelection().selectAllChildren(texto.children[1]);
+    getSelection().collapseToEnd()`);
+  await ventana.pulsarEnter();
+  await ventana.escribir("Escrito en el editor");
+  await insistir("guardar lo que se escribe", 20, () =>
+    evaluar(`return document.getElementById("texto").children[2]?.querySelectorAll("[data-id]").length === 4`),
+  );
+  const despues = await parrafos();
+  comprobar(
+    despues.length === antes.length + 1 &&
+      despues[1][1] === antes[1][1] &&
+      despues[2][1] === "Escrito en el editor",
+    "Escribe un párrafo nuevo en el editor",
+  );
+  await evaluar(`const tipo = document.getElementById("formato-tipo");
+    tipo.value = "subtitulo";
+    tipo.dispatchEvent(new Event("change", { bubbles: true }))`);
+  await insistir("cambiar el párrafo a título", 20, async () => (await parrafos())[2][0] === "h3");
+  comprobar(true, "Lo cambia a un título de nivel 2");
+  await capturar("5-editor");
+
+  // La vista previa, en el mismo lugar que las páginas originales.
+  const dibujadas = (lista) =>
+    insistir(`dibujar las páginas del PDF en ${lista}`, 30, () =>
+      evaluar(`const fotos = [...document.querySelectorAll("#${lista} img")];
+        return fotos.filter((f) => f.naturalWidth > 0).length > 1`),
+    );
+  const paginas = () =>
+    evaluar(`return Number(document.querySelector('#lado-derecho [data-visor="total"]').textContent)`);
+  await pulsar("ver-vista");
+  await dibujadas("lado-vista");
+  comprobar(!(await evaluar(`return ${aLaVista("lado-paginas")}`)), "La vista previa toma el lugar de las fotos");
+  const sinSalto = await paginas();
+  await evaluar(`const texto = document.getElementById("texto");
+    texto.focus();
+    getSelection().selectAllChildren(texto.children[2]);
+    getSelection().collapseToStart()`);
+  await pulsar("salto");
+  await insistir("actualizar sola la vista previa", 30, async () => (await paginas()) > sinSalto);
+  await insistir("señalar el párrafo en su página nueva", 10, () =>
+    evaluar(`const marca = document.querySelector("#lado-vista .aqui").getBoundingClientRect();
+      const lista = document.getElementById("lado-vista").getBoundingClientRect();
+      return marca.top > lista.top && marca.bottom < lista.bottom`),
+  );
+  comprobar(true, `Un salto de página se ve al momento: de ${sinSalto} páginas a ${await paginas()}`);
+  await dibujadas("lado-vista");
+  await capturar("6-vista-previa");
+  await pulsar("ampliar");
+  await dibujadas("impresas");
+  await capturar("7-ampliada");
+  await pulsar("cerrar-vista");
+  await pulsar("ver-original");
+  comprobar(await evaluar(`return ${aLaVista("lado-paginas")}`), "Vuelve a las páginas originales");
+  await pulsar("deshacer");
+  await insistir("deshacer el salto", 20, () => evaluar(`return !document.querySelector("#texto .salto")`));
+
+  await pulsar("deshacer");
+  await insistir("deshacer el título", 20, async () => (await parrafos())[2][0] === "p");
+  comprobar(true, "Deshace en el editor");
+  await pulsar("modo-revisar");
+
+  const ajustes = {
+    notas_al_final: true,
+    cubierta: false,
+    margenes: { interior: 25, exterior: 15, superior: 20, inferior: 20 },
+  };
   for (const [formato, firma] of [["epub", "PK"], ["pdf", "%PDF"]]) {
-    const ruta = await app("exportar", { ruta: join(carpeta, "muestra"), formato, cubierta: false });
+    const ruta = await app("exportar", { ruta: join(carpeta, "muestra"), formato, ajustes });
     comprobar(readFileSync(ruta).subarray(0, firma.length).toString() === firma, `Exporta en ${formato}`);
   }
   await pulsar("exportar");
   await insistir("abrir la ventana de exportar", 20, () => evaluar(`return ${aLaVista("exportacion")}`));
-  await capturar("4-exportar");
+  await evaluar(`document.querySelector('#exportacion [value="pdf"]').click()`);
+  const campo = (nombre) => evaluar(`return document.querySelector('#exportacion [name="${nombre}"]').value`);
+  comprobar((await campo("interior")) === "25", "Recuerda los márgenes de la última vez");
+  await pulsar("como-todos");
+  comprobar(
+    (await campo("interior")) === "18" && (await campo("tamano")) === "12",
+    "Vuelve al diseño de la configuración",
+  );
+  await capturar("8-exportar");
 } catch (error) {
   await capturar("fallo").catch(() => {});
   console.error(error);

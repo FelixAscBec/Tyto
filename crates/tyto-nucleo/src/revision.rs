@@ -3,7 +3,7 @@
 //! Cada corrección va ligada al número de su palabra. Así se puede corregir mientras siguen
 //! llegando páginas, deshacer siempre y volver a ver lo que decía el OCR.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::mem;
 
 use serde::{Deserialize, Serialize};
@@ -11,8 +11,11 @@ use serde::{Deserialize, Serialize};
 use crate::busqueda::{Consulta, con_las_mayusculas_de, reemplazar};
 use crate::disposicion::Tipo;
 use crate::dudas::{Diccionario, LETRA_DUDOSA, LETRA_OMITIDA, SEGURA, sin_puntuacion};
+use crate::escritura::repartir;
+use crate::formato::{CambioDeEstilo, Enfasis, Estilo};
+use crate::llamadas::{elevar_lo_escrito, es_elevada, por_elevar, sin_nota, termina_en_llamada};
 use crate::ocr::Letra;
-use crate::parrafos::{IdPalabra, Lugar, PalabraDelLibro, Parrafo, cifra};
+use crate::parrafos::{IdPalabra, Lugar, Parrafo, cifra};
 use crate::signos::{Propuesta, Signo, proponer};
 use crate::sugerencias::sugerir;
 
@@ -24,16 +27,26 @@ pub struct ParrafoRevisado {
     /// La palabra con la que empezaba, aunque ya se haya quitado.
     pub id: IdPalabra,
     pub tipo: Tipo,
+    pub estilo: Estilo,
     pub lugar: Lugar,
     pub palabras: Vec<PalabraRevisada>,
+    /// El archivo que reemplaza a la imagen de la foto.
+    pub imagen: Option<String>,
+    /// Con qué palabras empezaban los párrafos que se le unieron.
+    pub unidos: Vec<IdPalabra>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PalabraRevisada {
     pub id: IdPalabra,
     pub texto: String,
+    pub enfasis: Enfasis,
+    /// Una palabra agregada está donde la que tiene antes.
     pub lugares: Vec<Lugar>,
     pub duda: Option<Duda>,
+    /// Si ya no es solo lo que leyó el OCR.
+    pub escrita: bool,
+    pub llamada: DeQuien,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -45,6 +58,8 @@ pub enum Duda {
     Letras { letras: Vec<usize> },
     /// Parece faltar un signo que el OCR confunde.
     Signo(Propuesta),
+    /// Parece la llamada de una nota, y no se sabe de cuál.
+    Llamada,
 }
 
 impl ParrafoRevisado {
@@ -86,17 +101,57 @@ pub enum Accion {
     UnirParrafo {
         id: IdPalabra,
     },
-    /// Dice qué es el párrafo de esta palabra: título, texto, nota…
+    /// Deja estos textos, uno por párrafo, en lugar de los párrafos que van de uno al otro. Los
+    /// nombra con su [`ParrafoRevisado::id`], que no cambia aunque se quite su primera palabra.
+    ///
+    /// Así llega todo lo que se escribe: letras, palabras y párrafos nuevos, cortes y uniones.
+    EscribirParrafos {
+        desde: IdPalabra,
+        hasta: IdPalabra,
+        textos: Vec<String>,
+    },
+    /// Dice qué son los párrafos de estas palabras: título, texto, nota…
     CambiarTipo {
-        id: IdPalabra,
+        ids: Vec<IdPalabra>,
         tipo: Tipo,
+    },
+    /// Cambia cómo van los párrafos de estas palabras.
+    DarEstilo {
+        ids: Vec<IdPalabra>,
+        estilo: CambioDeEstilo,
+    },
+    /// Pone o quita cursivas y negritas.
+    DarEnfasis {
+        ids: Vec<IdPalabra>,
+        cursiva: Option<bool>,
+        negrita: Option<bool>,
+    },
+    /// Cambia de lugar los párrafos de estas palabras con el que tienen antes o después.
+    MoverParrafos {
+        ids: Vec<IdPalabra>,
+        sentido: Sentido,
+    },
+    /// Reemplaza una imagen. Sin archivo, vuelve la de la foto.
+    PonerImagen {
+        id: IdPalabra,
+        archivo: Option<String>,
     },
     Reemplazar {
         consulta: Consulta,
         elegidas: Vec<usize>,
     },
+    /// No cambia nada, pero después se numeran las notas. Mientras alguien escribe no se puede:
+    /// se le movería el texto.
+    NumerarNotas,
     Deshacer,
     Rehacer,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sentido {
+    Arriba,
+    Abajo,
 }
 
 /// Lo que hace falta para decidir sobre una palabra.
@@ -120,6 +175,27 @@ pub struct Correccion {
     pub empieza_parrafo: Option<bool>,
     /// Qué es el párrafo que empieza en esta palabra, cuando no es lo que decidió Tyto.
     pub tipo: Option<Tipo>,
+    /// Cómo va el párrafo que empieza en esta palabra.
+    pub estilo: Estilo,
+    pub enfasis: Enfasis,
+    /// El archivo que reemplaza a la imagen de la foto.
+    pub imagen: Option<String>,
+    pub llamada: DeQuien,
+    /// Si la palabra no estaba en la foto, detrás de cuál va.
+    pub despues_de: Option<IdPalabra>,
+}
+
+/// Quién decidió si una palabra lleva la llamada de una nota.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeQuien {
+    /// Está o no está, como en la foto.
+    #[default]
+    DelLibro,
+    /// La puso Tyto, porque la nota explica esta palabra.
+    Puesta,
+    /// Alguien la quitó, y no se vuelve a poner.
+    Quitada,
 }
 
 /// Cómo quedó lo que tocó una acción. `None` es que la palabra volvió a como la leyó el OCR.
@@ -128,6 +204,8 @@ pub struct Guardable {
     pub palabras: Vec<(IdPalabra, Option<Correccion>)>,
     /// Cada palabra, y si está en el vocabulario.
     pub vocabulario: Vec<(String, bool)>,
+    /// El orden de los párrafos, si cambió.
+    pub orden: Option<Vec<IdPalabra>>,
 }
 
 /// Un cambio que se puede deshacer: guarda cómo estaba lo que tocó.
@@ -135,6 +213,13 @@ pub struct Guardable {
 struct Paso {
     palabras: Vec<(IdPalabra, Option<Correccion>)>,
     vocabulario: Vec<(String, bool)>,
+    orden: Option<Vec<IdPalabra>>,
+}
+
+impl Paso {
+    fn vacio(&self) -> bool {
+        self.palabras.is_empty() && self.vocabulario.is_empty() && self.orden.is_none()
+    }
 }
 
 #[derive(Debug, Default)]
@@ -142,6 +227,11 @@ pub struct Revision {
     correcciones: HashMap<IdPalabra, Correccion>,
     /// En minúsculas y sin puntuación.
     vocabulario: HashSet<String>,
+    /// Con qué palabras empiezan los párrafos, en el orden que eligió quien revisa. Vacío mientras
+    /// no mueva ninguno.
+    orden: Vec<IdPalabra>,
+    /// Si las llamadas de las notas se ponen como números elevados.
+    eleva: bool,
     hechos: Vec<Paso>,
     deshechos: Vec<Paso>,
 }
@@ -151,12 +241,60 @@ impl Revision {
     pub fn restaurar(
         correcciones: impl IntoIterator<Item = (IdPalabra, Correccion)>,
         vocabulario: impl IntoIterator<Item = String>,
+        orden: Vec<IdPalabra>,
     ) -> Self {
         Self {
             correcciones: correcciones.into_iter().collect(),
             vocabulario: vocabulario.into_iter().collect(),
+            orden,
             ..Self::default()
         }
+    }
+
+    /// Dice si las llamadas de las notas van como números elevados: «musas¹⁴» y no «musas (14)».
+    pub fn poner_llamadas_elevadas(&mut self, si: bool) {
+        self.eleva = si;
+    }
+
+    /// Numera las notas de corrido y pone sus llamadas elevadas. Devuelve lo que hay que guardar.
+    /// `vista` es el libro como lo devolvió [`Revision::ver`].
+    pub fn numerar_notas(&mut self, vista: &[ParrafoRevisado]) -> Guardable {
+        if !self.eleva {
+            return Guardable::default();
+        }
+        let mut cambios = Cambios::nuevos(self);
+        for cambio in por_elevar(vista) {
+            // Nadie la revisó: si tenía una duda, la sigue teniendo.
+            let correccion = cambios.de(cambio.id);
+            correccion.texto = Some(cambio.texto);
+            correccion.revisada &= !cambio.dudar;
+            correccion.llamada = cambio.llamada;
+        }
+        let paso = cambios.paso();
+        if paso.vacio() {
+            return Guardable::default();
+        }
+        let inverso = self.intercambiar(paso);
+        let cambios = self.guardable(&inverso);
+        // No es algo que alguien haya hecho: se deshace junto con lo último que sí hizo.
+        match self.hechos.last_mut() {
+            Some(ultimo) => {
+                let suyas: HashSet<IdPalabra> = ultimo.palabras.iter().map(|(id, _)| *id).collect();
+                let nuevas = inverso.palabras.into_iter();
+                ultimo
+                    .palabras
+                    .extend(nuevas.filter(|(id, _)| !suyas.contains(id)));
+            }
+            None => self.deshechos.clear(),
+        }
+        cambios
+    }
+
+    /// Los archivos que reemplazan a las imágenes de la foto.
+    pub fn imagenes(&self) -> impl Iterator<Item = &str> {
+        self.correcciones
+            .values()
+            .filter_map(|c| c.imagen.as_deref())
     }
 
     pub fn se_puede_deshacer(&self) -> bool {
@@ -174,118 +312,226 @@ impl Revision {
             |texto: &str| diccionario.reconoce(texto) || self.vocabulario.contains(&clave(texto));
         let mut veces: HashMap<String, usize> = HashMap::new();
         let de_texto = |p: &&Armado| !p.tipo.es_recorte();
-        for (_, texto) in armados.iter().filter(de_texto).flat_map(|p| &p.palabras) {
-            if !conocida(texto) {
-                *veces.entry(clave(texto)).or_default() += 1;
+        for palabra in armados.iter().filter(de_texto).flat_map(|p| &p.palabras) {
+            if !conocida(&palabra.texto) {
+                *veces.entry(clave(&palabra.texto)).or_default() += 1;
             }
         }
-        let es_nombre = |palabra: &PalabraDelLibro, texto: &str| {
-            veces.get(&clave(texto)) >= Some(&REPETICIONES_DE_UN_NOMBRE)
+        let es_nombre = |palabra: &PalabraArmada| {
+            veces.get(&clave(&palabra.texto)) >= Some(&REPETICIONES_DE_UN_NOMBRE)
                 && palabra.letras.iter().all(|l| l.confianza >= SEGURA)
         };
-        armados
+        let mut vista: Vec<ParrafoRevisado> = armados
             .iter()
             .map(|armado| {
-                let textos: Vec<&str> = armado.palabras.iter().map(|(_, t)| t.as_str()).collect();
+                let textos: Vec<&str> = armado.palabras.iter().map(|p| p.texto.as_str()).collect();
                 let palabras = armado
                     .palabras
                     .iter()
                     .zip(proponer(&textos))
-                    .map(|((palabra, texto), propuesta)| {
+                    .map(|(palabra, propuesta)| {
                         let correccion = self.correcciones.get(&palabra.id);
                         // El texto de una imagen es su descripción, no algo que se haya leído.
-                        let duda =
-                            if armado.tipo.es_recorte() || correccion.is_some_and(|c| c.revisada) {
-                                None
+                        let duda = if armado.tipo.es_recorte()
+                            || correccion.is_some_and(|c| c.revisada)
+                        {
+                            None
+                        } else {
+                            // Con el signo puesto, «iMamá!» ya es una palabra conocida.
+                            let corregida = propuesta.as_ref().map_or(&palabra.texto, |p| &p.texto);
+                            if !conocida(corregida) && !es_nombre(palabra) {
+                                Some(Duda::Desconocida)
+                            } else if let Some(propuesta) = propuesta {
+                                Some(Duda::Signo(propuesta))
                             } else {
-                                // Con el signo puesto, «iMamá!» ya es una palabra conocida.
-                                let corregida = propuesta.as_ref().map_or(texto, |p| &p.texto);
-                                if !conocida(corregida) && !es_nombre(palabra, texto) {
-                                    Some(Duda::Desconocida)
-                                } else if let Some(propuesta) = propuesta {
-                                    Some(Duda::Signo(propuesta))
-                                } else {
-                                    letras_dudosas(palabra)
-                                }
-                            };
+                                let suyas = sin_llamada(&palabra.texto).chars().count();
+                                letras_dudosas(&palabra.letras[..suyas.min(palabra.letras.len())])
+                            }
+                        };
                         PalabraRevisada {
                             id: palabra.id,
-                            texto: texto.clone(),
-                            lugares: palabra.lugares.clone(),
+                            texto: palabra.texto.clone(),
+                            enfasis: correccion.map(|c| c.enfasis).unwrap_or_default(),
+                            lugares: palabra.lugares.to_vec(),
                             duda,
+                            escrita: correccion.is_some_and(|c| c.texto.is_some()),
+                            llamada: correccion.map(|c| c.llamada).unwrap_or_default(),
                         }
                     })
                     .collect();
                 ParrafoRevisado {
                     id: armado.id,
                     tipo: armado.tipo,
+                    estilo: armado.estilo,
                     lugar: armado.lugar,
                     palabras,
+                    imagen: self
+                        .correcciones
+                        .get(&armado.id)
+                        .and_then(|c| c.imagen.clone()),
+                    unidos: armado.unidos.clone(),
                 }
             })
-            .collect()
+            .collect();
+        if self.eleva {
+            for (i, k) in sin_nota(&vista) {
+                let palabra: &mut PalabraRevisada = &mut vista[i].palabras[k];
+                let correccion = self.correcciones.get(&palabra.id);
+                if !correccion.is_some_and(|c| c.revisada) {
+                    palabra.duda = Some(Duda::Llamada);
+                }
+            }
+        }
+        vista
     }
 
-    /// Pone los textos corregidos y mueve los cortes de párrafo.
+    /// Pone los textos corregidos, ordena los párrafos y une los que haya que unir.
     fn armar<'a>(&self, parrafos: &'a [Parrafo]) -> Vec<Armado<'a>> {
         let mut armados: Vec<Armado> = Vec::new();
+        for pieza in self.ordenar(self.cortar(parrafos)) {
+            let junto_a = match pieza.une {
+                true => con_quien_se_une(&armados, pieza.armado.tipo),
+                false => None,
+            };
+            if let Some(k) = junto_a {
+                armados[k].unidos.push(pieza.armado.id);
+                armados[k].palabras.extend(pieza.armado.palabras);
+            } else if !pieza.armado.palabras.is_empty() {
+                // Un párrafo al que se le quitaron todas las palabras desaparece.
+                armados.push(pieza.armado);
+            }
+        }
+        armados
+    }
+
+    /// Los párrafos cortados donde se pidió, con las palabras corregidas y las agregadas, en el
+    /// orden de la foto.
+    fn cortar<'a>(&self, parrafos: &'a [Parrafo]) -> Vec<Pieza<'a>> {
+        let mut agregadas: HashMap<IdPalabra, Vec<IdPalabra>> = HashMap::new();
+        for (id, correccion) in &self.correcciones {
+            if let Some(anterior) = correccion.despues_de {
+                agregadas.entry(anterior).or_default().push(*id);
+            }
+        }
+        agregadas.values_mut().for_each(|ids| ids.sort_unstable());
+        let movidas: HashSet<IdPalabra> = self.orden.iter().copied().collect();
+
+        let mut piezas = Vec::new();
         for parrafo in parrafos {
             let Some(primera) = parrafo.palabras.first() else {
                 continue;
             };
-            let tipo_elegido = |id| self.correcciones.get(&id).and_then(|c| c.tipo);
-            let mut actual = Armado {
-                id: primera.id,
-                tipo: tipo_elegido(primera.id).unwrap_or(parrafo.tipo),
-                lugar: parrafo.lugar,
-                palabras: Vec::new(),
+            let correccion = self.correcciones.get(&primera.id);
+            let mut actual = Pieza {
+                es_de_la_foto: true,
+                une: correccion.and_then(|c| c.empieza_parrafo) == Some(false),
+                armado: Armado {
+                    id: primera.id,
+                    tipo: correccion.and_then(|c| c.tipo).unwrap_or(parrafo.tipo),
+                    estilo: correccion.map(|c| c.estilo).unwrap_or_default(),
+                    lugar: parrafo.lugar,
+                    palabras: Vec::new(),
+                    unidos: Vec::new(),
+                },
             };
-            // Al unir, lo que sigue va al final de un párrafo que ya se guardó.
-            let mut unido: Option<usize> = None;
-            for (i, palabra) in parrafo.palabras.iter().enumerate() {
-                let correccion = self.correcciones.get(&palabra.id);
-                match correccion.and_then(|c| c.empieza_parrafo) {
-                    Some(true) if i > 0 => {
+            for palabra in &parrafo.palabras {
+                // Detrás de cada palabra van las que se le agregaron, y detrás de esas, las suyas.
+                let mut siguen = vec![palabra.id];
+                while let Some(id) = siguen.pop() {
+                    // La que se agregó al último quedó más cerca, así que es la primera en salir.
+                    siguen.extend(agregadas.get(&id).into_iter().flatten());
+                    let correccion = self.correcciones.get(&id);
+                    let corte = correccion.and_then(|c| c.empieza_parrafo);
+                    // Un corte que se unió después de moverlo se une a quien tenga antes ahora.
+                    let corta =
+                        corte == Some(true) || corte == Some(false) && movidas.contains(&id);
+                    if corta && id != primera.id {
                         // Lo que se separa sigue siendo lo que era, salvo que se diga otra cosa.
-                        let siguiente = Armado {
-                            id: palabra.id,
-                            tipo: tipo_elegido(palabra.id).unwrap_or(actual.tipo),
-                            lugar: palabra.lugares.first().copied().unwrap_or(actual.lugar),
-                            palabras: Vec::new(),
+                        let siguiente = Pieza {
+                            es_de_la_foto: false,
+                            une: corte == Some(false),
+                            armado: Armado {
+                                id,
+                                tipo: correccion
+                                    .and_then(|c| c.tipo)
+                                    .unwrap_or(actual.armado.tipo),
+                                estilo: correccion.map(|c| c.estilo).unwrap_or_default(),
+                                lugar: palabra.lugares.first().copied().unwrap_or(parrafo.lugar),
+                                palabras: Vec::new(),
+                                unidos: Vec::new(),
+                            },
                         };
-                        let anterior = mem::replace(&mut actual, siguiente);
-                        if !anterior.palabras.is_empty() {
-                            armados.push(anterior);
-                        }
-                        unido = None;
+                        piezas.push(mem::replace(&mut actual, siguiente));
                     }
-                    Some(false) if i == 0 => {
-                        unido = armados.iter().rposition(|a| a.tipo == actual.tipo);
+                    let es_de_la_foto = id == palabra.id;
+                    let texto = match correccion.and_then(|c| c.texto.as_ref()) {
+                        Some(corregido) => corregido.as_str(),
+                        None if es_de_la_foto => palabra.texto.as_str(),
+                        None => "",
+                    };
+                    // Una palabra vacía se quitó, salvo la de una imagen, que es su descripción.
+                    let quitada = correccion.is_some_and(|c| c.texto.is_some());
+                    if texto.is_empty() && (quitada || !es_de_la_foto) {
+                        continue;
                     }
-                    _ => {}
-                }
-                let texto = match correccion.and_then(|c| c.texto.as_ref()) {
-                    Some(corregido) if corregido.is_empty() => continue,
-                    Some(corregido) => corregido.clone(),
-                    None => palabra.texto.clone(),
-                };
-                match unido {
-                    Some(k) => armados[k].palabras.push((palabra, texto)),
-                    None => actual.palabras.push((palabra, texto)),
+                    actual.armado.palabras.push(PalabraArmada {
+                        id,
+                        texto: texto.to_string(),
+                        letras: if es_de_la_foto { &palabra.letras } else { &[] },
+                        lugares: &palabra.lugares,
+                    });
                 }
             }
-            // Un párrafo al que se le quitaron todas las palabras desaparece.
-            if !actual.palabras.is_empty() {
-                armados.push(actual);
-            }
+            piezas.push(actual);
         }
-        armados
+        piezas
+    }
+
+    /// Pone las piezas en el orden que eligió quien revisa.
+    ///
+    /// Las que aparecieron después no están en ese orden: un corte va detrás de lo que se cortó, y
+    /// una página nueva, donde le toca según la foto.
+    fn ordenar<'a>(&self, piezas: Vec<Pieza<'a>>) -> Vec<Pieza<'a>> {
+        if self.orden.is_empty() {
+            return piezas;
+        }
+        let turnos: HashMap<IdPalabra, usize> = self
+            .orden
+            .iter()
+            .enumerate()
+            .map(|(i, id)| (*id, i))
+            .collect();
+        // El turno de la siguiente pieza de la foto que sí está en el orden.
+        let mut siguiente = vec![usize::MAX; piezas.len() + 1];
+        for (i, pieza) in piezas.iter().enumerate().rev() {
+            siguiente[i] = match turnos.get(&pieza.armado.id) {
+                Some(turno) if pieza.es_de_la_foto => *turno,
+                _ => siguiente[i + 1],
+            };
+        }
+        // Con el mismo turno van: las que esperan a la siguiente, la del turno y las que la siguen.
+        let mut anterior = (0, 0);
+        let mut con_turno: Vec<((usize, u8), Pieza)> = Vec::with_capacity(piezas.len());
+        for (i, pieza) in piezas.into_iter().enumerate() {
+            let turno = match turnos.get(&pieza.armado.id) {
+                Some(turno) => (*turno, 1),
+                None if pieza.es_de_la_foto => (siguiente[i], 0),
+                None if anterior.1 == 1 => (anterior.0, 2),
+                None => anterior,
+            };
+            anterior = turno;
+            con_turno.push((turno, pieza));
+        }
+        // Las que empatan se quedan como estaban en la foto.
+        con_turno.sort_by_key(|(turno, _)| *turno);
+        con_turno.into_iter().map(|(_, pieza)| pieza).collect()
     }
 
     /// Hace el cambio y devuelve lo que hay que guardar. `vista` es el libro como lo devolvió
     /// [`Revision::ver`].
     pub fn aplicar(&mut self, accion: Accion, vista: &[ParrafoRevisado]) -> Guardable {
         let paso = match accion {
+            Accion::NumerarNotas => Paso::default(),
             Accion::Deshacer => {
                 let Some(paso) = self.hechos.pop() else {
                     return Guardable::default();
@@ -304,15 +550,15 @@ impl Revision {
                 self.hechos.push(inverso);
                 return cambios;
             }
-            Accion::Escribir { id, texto } => self.escribir([(id, texto)]),
+            Accion::Escribir { id, texto } => self.escribir_una(id, &texto, vista),
             Accion::EscribirEnTodas { id, texto } => self.escribir(iguales_a(id, &texto, vista)),
-            Accion::Aceptar { id } => self.cambiar(id, |c| c.revisada = true).into(),
+            Accion::Aceptar { id } => self.cambiar([id], |c| c.revisada = true),
             Accion::AgregarAlVocabulario { id } => Paso {
-                palabras: vec![self.cambiar(id, |c| c.revisada = true)],
                 vocabulario: buscar_palabra(vista, id)
                     .map(|p| (clave(&p.texto), true))
                     .into_iter()
                     .collect(),
+                ..self.cambiar([id], |c| c.revisada = true)
             },
             Accion::AceptarSignos { signo } => {
                 let propuestas = palabras(vista).filter_map(|p| match &p.duda {
@@ -323,24 +569,54 @@ impl Revision {
                 });
                 self.escribir(propuestas)
             }
-            Accion::SepararParrafo { id } => {
-                self.cambiar(id, |c| c.empieza_parrafo = Some(true)).into()
-            }
+            Accion::SepararParrafo { id } => match parrafo_de(vista, id) {
+                Some(parrafo) => self.cambiar([id], |c| separar(c, parrafo.tipo, parrafo.estilo)),
+                None => Paso::default(),
+            },
             Accion::UnirParrafo { id } => {
-                self.cambiar(id, |c| c.empieza_parrafo = Some(false)).into()
+                // La primera palabra del párrafo pudo quitarse, pero su número sigue siendo suyo.
+                let id = parrafo_de(vista, id)
+                    .filter(|p| p.palabras.first().is_some_and(|p| p.id == id))
+                    .map_or(id, |p| p.id);
+                self.cambiar([id], |c| c.empieza_parrafo = Some(false))
             }
-            Accion::CambiarTipo { id, tipo } => vista
-                .iter()
-                .find(|p| p.palabras.iter().any(|p| p.id == id))
-                .filter(|p| !p.tipo.es_recorte() && p.tipo != tipo)
-                .filter(|_| Tipo::de_nombre(tipo.nombre()).is_some())
-                .map(|p| self.cambiar(p.id, |c| c.tipo = Some(tipo)).into())
-                .unwrap_or_default(),
+            Accion::EscribirParrafos {
+                desde,
+                hasta,
+                textos,
+            } => self.escribir_parrafos(desde, hasta, &textos, vista),
+            Accion::CambiarTipo { ids, tipo } => {
+                // Solo los que se pueden elegir. Una imagen no deja de serlo.
+                let se_puede = Tipo::de_nombre(tipo.nombre()).is_some();
+                let parrafos = parrafos_de(vista, &ids)
+                    .filter(|p| se_puede && !p.tipo.es_recorte() && p.tipo != tipo);
+                self.cambiar(parrafos.map(|p| p.id), |c| c.tipo = Some(tipo))
+            }
+            Accion::DarEstilo { ids, estilo } => {
+                let parrafos = parrafos_de(vista, &ids);
+                self.cambiar(parrafos.map(|p| p.id), |c| c.estilo.cambiar(estilo))
+            }
+            Accion::DarEnfasis {
+                ids,
+                cursiva,
+                negrita,
+            } => self.cambiar(ids, |c| {
+                c.enfasis.cursiva = cursiva.unwrap_or(c.enfasis.cursiva);
+                c.enfasis.negrita = negrita.unwrap_or(c.enfasis.negrita);
+            }),
+            Accion::MoverParrafos { ids, sentido } => Paso {
+                orden: mover(vista, &ids, sentido),
+                ..Paso::default()
+            },
+            Accion::PonerImagen { id, archivo } => {
+                let imagen = parrafo_de(vista, id).filter(|p| p.tipo.es_recorte());
+                self.cambiar(imagen.map(|p| p.id), |c| c.imagen = archivo.clone())
+            }
             Accion::Reemplazar { consulta, elegidas } => {
                 self.escribir(reemplazar(vista, &consulta, &elegidas))
             }
         };
-        if paso.palabras.is_empty() && paso.vocabulario.is_empty() {
+        if paso.vacio() {
             return Guardable::default();
         }
         let inverso = self.intercambiar(paso);
@@ -361,33 +637,128 @@ impl Revision {
             vocabulario: vocabulario
                 .map(|(palabra, _)| (palabra.clone(), self.vocabulario.contains(palabra)))
                 .collect(),
+            orden: paso.orden.is_some().then(|| self.orden.clone()),
         }
+    }
+
+    fn escribir_una(&self, id: IdPalabra, texto: &str, vista: &[ParrafoRevisado]) -> Paso {
+        let parrafo = parrafo_de(vista, id).filter(|p| self.eleva && !p.tipo.es_recorte());
+        let Some(parrafo) = parrafo else {
+            return self.escribir([(id, texto.to_string())]);
+        };
+        let lugar = parrafo.palabras.iter().position(|p| p.id == id);
+        let anterior = lugar
+            .and_then(|k| k.checked_sub(1))
+            .map(|k| &parrafo.palabras[k]);
+        let (con_llamada, texto) = elevar_lo_escrito(texto, anterior.map(|p| p.texto.as_str()));
+        let mut cambios = Cambios::nuevos(self);
+        cambios.escribir(id, &texto);
+        if let (Some(anterior), Some(con_llamada)) = (anterior, con_llamada) {
+            cambios.de(anterior.id).texto = Some(con_llamada);
+        }
+        cambios.paso()
     }
 
     fn escribir(&self, textos: impl IntoIterator<Item = (IdPalabra, String)>) -> Paso {
-        Paso {
-            palabras: textos
-                .into_iter()
-                .map(|(id, texto)| {
-                    let texto = texto.split_whitespace().collect::<Vec<_>>().join(" ");
-                    self.cambiar(id, |c| {
-                        c.texto = Some(texto);
-                        c.revisada = true;
-                    })
-                })
-                .collect(),
-            vocabulario: Vec::new(),
+        let mut cambios = Cambios::nuevos(self);
+        for (id, texto) in textos {
+            let texto = texto.split_whitespace().collect::<Vec<_>>().join(" ");
+            cambios.escribir(id, &texto);
         }
+        cambios.paso()
     }
 
+    /// Hace el mismo cambio en varias palabras.
     fn cambiar(
         &self,
-        id: IdPalabra,
-        cambio: impl FnOnce(&mut Correccion),
-    ) -> (IdPalabra, Option<Correccion>) {
-        let mut correccion = self.correcciones.get(&id).cloned().unwrap_or_default();
-        cambio(&mut correccion);
-        (id, Some(correccion))
+        ids: impl IntoIterator<Item = IdPalabra>,
+        cambio: impl Fn(&mut Correccion),
+    ) -> Paso {
+        let mut cambios = Cambios::nuevos(self);
+        for id in ids {
+            cambio(cambios.de(id));
+        }
+        cambios.paso()
+    }
+
+    fn escribir_parrafos(
+        &self,
+        desde: IdPalabra,
+        hasta: IdPalabra,
+        textos: &[String],
+        vista: &[ParrafoRevisado],
+    ) -> Paso {
+        let lugar = |id| vista.iter().position(|p| p.id == id);
+        let (Some(desde), Some(hasta)) = (lugar(desde), lugar(hasta)) else {
+            return Paso::default();
+        };
+        let tramo = &vista[desde.min(hasta)..=desde.max(hasta)];
+        // Las notas van aparte: lo que se escribe en el texto no toca las que haya en medio.
+        let de_notas = tramo[0].tipo == Tipo::Nota;
+        let (imagenes, parrafos): (Vec<_>, Vec<_>) = tramo
+            .iter()
+            .filter(|p| (p.tipo == Tipo::Nota) == de_notas)
+            .partition(|p| p.tipo.es_recorte());
+        let viejas: Vec<(&ParrafoRevisado, usize)> = parrafos
+            .iter()
+            .flat_map(|p| (0..p.palabras.len()).map(move |i| (*p, i)))
+            .collect();
+        let nuevas: Vec<(usize, &str)> = textos
+            .iter()
+            .flat_map(|texto| texto.split_whitespace().enumerate())
+            .collect();
+        let destinos = {
+            let viejas: Vec<&str> = viejas
+                .iter()
+                .map(|(p, i)| p.palabras[*i].texto.as_str())
+                .collect();
+            let nuevas: Vec<&str> = nuevas.iter().map(|(_, texto)| *texto).collect();
+            repartir(&viejas, &nuevas)
+        };
+
+        let mut cambios = Cambios::nuevos(self);
+        // Los que ya empezaban párrafo y lo siguen empezando.
+        let mut siguen: HashSet<IdPalabra> = parrafos.first().map(|p| p.id).into_iter().collect();
+        let mut anterior: Option<(&ParrafoRevisado, IdPalabra, Enfasis)> = None;
+        for (k, (&(orden, texto), destino)) in nuevas.iter().zip(&destinos).enumerate() {
+            let empieza = orden == 0 && k > 0;
+            if let Some(vieja) = destino {
+                let (parrafo, i) = viejas[*vieja];
+                let palabra = &parrafo.palabras[i];
+                if palabra.texto != texto {
+                    cambios.escribir(palabra.id, texto);
+                }
+                if empieza && i == 0 {
+                    siguen.insert(parrafo.id);
+                } else if empieza {
+                    separar(cambios.de(palabra.id), parrafo.tipo, parrafo.estilo);
+                }
+                anterior = Some((parrafo, palabra.id, palabra.enfasis));
+            } else if let Some((parrafo, id, enfasis)) = anterior {
+                let nueva = cambios.agregar(id, texto, enfasis);
+                if empieza {
+                    // Después de un título o de un pie de foto se escribe texto.
+                    let (tipo, estilo) = match parrafo.tipo {
+                        Tipo::Nota => (Tipo::Nota, parrafo.estilo),
+                        Tipo::Texto => (Tipo::Texto, parrafo.estilo),
+                        _ => (Tipo::Texto, Estilo::default()),
+                    };
+                    separar(cambios.de(nueva), tipo, estilo);
+                }
+                anterior = Some((parrafo, nueva, enfasis));
+            }
+        }
+        let usadas: HashSet<usize> = destinos.into_iter().flatten().collect();
+        for (_, (parrafo, i)) in (viejas.iter().enumerate()).filter(|(k, _)| !usadas.contains(k)) {
+            cambios.escribir(parrafo.palabras[*i].id, "");
+        }
+        for palabra in imagenes.iter().flat_map(|p| &p.palabras) {
+            cambios.escribir(palabra.id, "");
+        }
+        for parrafo in parrafos.iter().filter(|p| !siguen.contains(&p.id)) {
+            cambios.de(parrafo.id).empieza_parrafo = Some(false);
+        }
+        cambios.paso()
     }
 
     /// Pone el estado de `paso` y devuelve el que había, que es justo el paso contrario.
@@ -417,6 +788,7 @@ impl Revision {
         Paso {
             palabras,
             vocabulario,
+            orden: paso.orden.map(|orden| mem::replace(&mut self.orden, orden)),
         }
     }
 
@@ -435,10 +807,11 @@ impl Revision {
             // Una imagen no se leyó: no hay nada que sugerir.
             return Some(Detalle::default());
         }
+        // Una palabra agregada no está en la foto.
         let original = parrafos
             .iter()
             .flat_map(|p| &p.palabras)
-            .find(|p| p.id == id)?;
+            .find(|p| p.id == id);
         let propuesta = match &actual.duda {
             Some(Duda::Signo(propuesta)) => Some(propuesta.clone()),
             // Una desconocida también puede traer un signo por corregir.
@@ -450,14 +823,23 @@ impl Revision {
                 .filter(|p| matches!(&p.duda, Some(Duda::Signo(s)) if s.signo == propuesta.signo))
                 .count()
         });
-        let mut sugerencias = sugerir(original, &actual.texto, diccionario);
+        let mut sugerencias = original.map_or_else(Vec::new, |original| {
+            sugerir(original, &actual.texto, diccionario)
+        });
         if let Some(propuesta) = propuesta {
             sugerencias.retain(|s| *s != propuesta.texto);
             sugerencias.insert(0, propuesta.texto);
         }
         let clave_actual = clave(&actual.texto);
         Some(Detalle {
-            original: (original.texto != actual.texto).then(|| original.texto.clone()),
+            original: original
+                .filter(|original| original.texto != actual.texto)
+                // Ponerle la llamada de una nota no es corregirla.
+                .filter(|original| {
+                    !actual.texto.contains(es_elevada)
+                        || sin_puntuacion(&original.texto) != sin_puntuacion(&actual.texto)
+                })
+                .map(|original| original.texto.clone()),
             sugerencias,
             iguales: palabras(vista)
                 .filter(|p| !clave_actual.is_empty() && clave(&p.texto) == clave_actual)
@@ -468,20 +850,168 @@ impl Revision {
     }
 }
 
-impl From<(IdPalabra, Option<Correccion>)> for Paso {
-    fn from(palabra: (IdPalabra, Option<Correccion>)) -> Self {
+/// Las correcciones de un paso, mientras se decide cómo quedan.
+struct Cambios<'a> {
+    revision: &'a Revision,
+    palabras: BTreeMap<IdPalabra, Correccion>,
+}
+
+impl<'a> Cambios<'a> {
+    fn nuevos(revision: &'a Revision) -> Self {
         Self {
-            palabras: vec![palabra],
-            vocabulario: Vec::new(),
+            revision,
+            palabras: BTreeMap::new(),
         }
     }
+
+    fn de(&mut self, id: IdPalabra) -> &mut Correccion {
+        self.palabras.entry(id).or_insert_with(|| {
+            let anterior = self.revision.correcciones.get(&id);
+            anterior.cloned().unwrap_or_default()
+        })
+    }
+
+    fn escribir(&mut self, id: IdPalabra, texto: &str) {
+        let correccion = self.de(id);
+        let tenia = correccion.texto.as_deref().is_some_and(termina_en_llamada);
+        let tiene = termina_en_llamada(texto);
+        correccion.llamada = match correccion.llamada {
+            llamada if tiene => llamada,
+            DeQuien::Quitada => DeQuien::Quitada,
+            _ if tenia => DeQuien::Quitada,
+            _ => DeQuien::DelLibro,
+        };
+        correccion.texto = Some(texto.to_string());
+        correccion.revisada = true;
+    }
+
+    /// Agrega una palabra detrás de otra. Devuelve su número.
+    fn agregar(&mut self, anterior: IdPalabra, texto: &str, enfasis: Enfasis) -> IdPalabra {
+        let pagina = anterior.pagina();
+        let usados = self
+            .revision
+            .correcciones
+            .keys()
+            .chain(self.palabras.keys());
+        let orden = usados
+            .filter(|id| id.pagina() == pagina)
+            .filter_map(|id| id.orden_de_agregada())
+            .max()
+            .map_or(0, |ultima| ultima + 1);
+        let Some(id) = IdPalabra::agregada(pagina, orden) else {
+            // Nadie agrega miles de palabras en una página, pero si pasa no se pierde ninguna.
+            let correccion = self.de(anterior);
+            let junto = correccion.texto.get_or_insert_default();
+            junto.push(' ');
+            junto.push_str(texto);
+            return anterior;
+        };
+        self.palabras.insert(
+            id,
+            Correccion {
+                texto: Some(texto.to_string()),
+                revisada: true,
+                enfasis,
+                despues_de: Some(anterior),
+                ..Correccion::default()
+            },
+        );
+        id
+    }
+
+    fn paso(self) -> Paso {
+        Paso {
+            palabras: (self.palabras.into_iter())
+                .map(|(id, correccion)| (id, Some(correccion)))
+                .collect(),
+            ..Paso::default()
+        }
+    }
+}
+
+/// Se anota qué es, para que no cambie si después cambia el párrafo del que se separó.
+fn separar(correccion: &mut Correccion, tipo: Tipo, estilo: Estilo) {
+    correccion.empieza_parrafo = Some(true);
+    correccion.tipo = Some(tipo);
+    correccion.estilo = estilo.del_corte();
 }
 
 struct Armado<'a> {
     id: IdPalabra,
     tipo: Tipo,
+    estilo: Estilo,
     lugar: Lugar,
-    palabras: Vec<(&'a PalabraDelLibro, String)>,
+    palabras: Vec<PalabraArmada<'a>>,
+    unidos: Vec<IdPalabra>,
+}
+
+struct PalabraArmada<'a> {
+    id: IdPalabra,
+    texto: String,
+    letras: &'a [Letra],
+    lugares: &'a [Lugar],
+}
+
+/// Un párrafo antes de ordenarlo y de unirlo.
+struct Pieza<'a> {
+    armado: Armado<'a>,
+    /// Si es el principio de un párrafo de la foto, y no un corte de quien revisa.
+    es_de_la_foto: bool,
+    /// Si se pidió unirlo con el anterior.
+    une: bool,
+}
+
+/// El texto sigue después de una nota o de una imagen, y una nota, después del texto.
+fn con_quien_se_une(armados: &[Armado], tipo: Tipo) -> Option<usize> {
+    match tipo {
+        Tipo::Nota => armados.iter().rposition(|a| a.tipo == Tipo::Nota),
+        Tipo::PieDeFoto => {
+            let anterior = armados.iter().rposition(|a| a.tipo != Tipo::Nota)?;
+            (!armados[anterior].tipo.es_recorte()).then_some(anterior)
+        }
+        tipo if tipo.es_recorte() => None,
+        _ => armados
+            .iter()
+            .rposition(|a| !a.tipo.es_recorte() && !matches!(a.tipo, Tipo::Nota | Tipo::PieDeFoto)),
+    }
+}
+
+/// El orden nuevo de todos los párrafos. `None` si no hay a dónde moverlos.
+fn mover(vista: &[ParrafoRevisado], ids: &[IdPalabra], sentido: Sentido) -> Option<Vec<IdPalabra>> {
+    let elegidos: HashSet<IdPalabra> = parrafos_de(vista, ids).map(|p| p.id).collect();
+    let es_nota = |i: usize| vista[i].tipo == Tipo::Nota;
+    let primero = vista.iter().position(|p| elegidos.contains(&p.id))?;
+    // Las notas se ven aparte, así que el vecino es el de su misma lista.
+    let mut lista = (0..vista.len()).filter(|&i| es_nota(i) == es_nota(primero));
+    let vecino = match sentido {
+        Sentido::Arriba => lista.rfind(|&i| i < primero)?,
+        Sentido::Abajo => {
+            let ultimo = vista.iter().rposition(|p| elegidos.contains(&p.id))?;
+            lista.find(|&i| i > ultimo)?
+        }
+    };
+    let mut orden = Vec::with_capacity(vista.len());
+    for (i, parrafo) in vista.iter().enumerate() {
+        let con_los_unidos = |p: &ParrafoRevisado| {
+            std::iter::once(p.id)
+                .chain(p.unidos.clone())
+                .collect::<Vec<_>>()
+        };
+        let movidos = || {
+            let movidos = vista.iter().filter(|p| elegidos.contains(&p.id));
+            movidos.flat_map(con_los_unidos).collect::<Vec<_>>()
+        };
+        if i == vecino && sentido == Sentido::Arriba {
+            orden.extend(movidos());
+        }
+        if !elegidos.contains(&parrafo.id) {
+            orden.extend(con_los_unidos(parrafo));
+        }
+        if i == vecino && sentido == Sentido::Abajo {
+            orden.extend(movidos());
+        }
+    }
+    Some(orden)
 }
 
 fn clave(texto: &str) -> String {
@@ -490,6 +1020,25 @@ fn clave(texto: &str) -> String {
 
 fn palabras(vista: &[ParrafoRevisado]) -> impl Iterator<Item = &PalabraRevisada> {
     vista.iter().flat_map(|p| &p.palabras)
+}
+
+fn parrafo_de(vista: &[ParrafoRevisado], id: IdPalabra) -> Option<&ParrafoRevisado> {
+    vista.iter().find(|p| p.palabras.iter().any(|p| p.id == id))
+}
+
+fn parrafos_de<'a>(
+    vista: &'a [ParrafoRevisado],
+    ids: &[IdPalabra],
+) -> impl Iterator<Item = &'a ParrafoRevisado> {
+    let ids: HashSet<IdPalabra> = ids.iter().copied().collect();
+    vista
+        .iter()
+        .filter(move |p| p.palabras.iter().any(|p| ids.contains(&p.id)))
+}
+
+/// Cuántas palabras faltan por revisar.
+pub fn contar_dudas(vista: &[ParrafoRevisado]) -> usize {
+    palabras(vista).filter(|p| p.duda.is_some()).count()
 }
 
 fn buscar_palabra(vista: &[ParrafoRevisado], id: IdPalabra) -> Option<&PalabraRevisada> {
@@ -533,7 +1082,12 @@ fn iguales_a(id: IdPalabra, texto: &str, vista: &[ParrafoRevisado]) -> Vec<(IdPa
         .collect()
 }
 
-fn letras_dudosas(palabra: &PalabraDelLibro) -> Option<Duda> {
+/// La palabra hasta su llamada, si la tiene. Lo que sigue no se leyó con ella, o ya se entendió.
+fn sin_llamada(texto: &str) -> &str {
+    texto.find(es_elevada).map_or(texto, |i| &texto[..i])
+}
+
+fn letras_dudosas(letras: &[Letra]) -> Option<Duda> {
     let omitida = |o: Option<(char, f32)>| o.is_some_and(|(_, p)| p > LETRA_OMITIDA);
     // Si dudó de una raya fue por confundirla con un guion, y si leyó raya es que lo era. Y «6» o
     // «⁶» dan igual, porque las llamadas de nota se escriben con cifras normales.
@@ -542,8 +1096,7 @@ fn letras_dudosas(palabra: &PalabraDelLibro) -> Option<Duda> {
         l.c == '—' || otra.is_some() && cifra(l.c) == otra
     };
     let dudosa = |l: &Letra| l.confianza < LETRA_DUDOSA && !da_igual(l);
-    let letras: Vec<usize> = palabra
-        .letras
+    let letras: Vec<usize> = letras
         .iter()
         .enumerate()
         .filter(|(_, l)| dudosa(l) || omitida(l.omitida_antes))
@@ -641,6 +1194,11 @@ pub(crate) mod pruebas {
 
         fn hacer(&mut self, accion: Accion) {
             self.revision.aplicar(accion, &self.vista);
+            self.vista = self.revision.ver(self.libro.parrafos(), &diccionario());
+        }
+
+        fn numerar(&mut self) {
+            self.revision.numerar_notas(&self.vista);
             self.vista = self.revision.ver(self.libro.parrafos(), &diccionario());
         }
 
@@ -766,6 +1324,298 @@ pub(crate) mod pruebas {
         assert_eq!(m.textos(), ["Dijo. Pasa.", "Respondió."]);
         m.hacer(Accion::SepararParrafo { id: m.id("Pasa.") });
         assert_eq!(m.textos(), ["Dijo.", "Pasa.", "Respondió."]);
+    }
+
+    #[test]
+    fn cambiar_el_primero_no_cambia_lo_que_se_separo() {
+        let mut m = Mesa::nueva(&["Dijo. Pasa. Respondió."]);
+        m.hacer(Accion::SepararParrafo { id: m.id("Pasa.") });
+        m.hacer(Accion::CambiarTipo {
+            ids: vec![m.id("Dijo.")],
+            tipo: Tipo::Titulo,
+        });
+        let tipos: Vec<Tipo> = m.vista.iter().map(|p| p.tipo).collect();
+        assert_eq!(tipos, [Tipo::Titulo, Tipo::Texto]);
+    }
+
+    /// Escribe en los párrafos que van del que tiene una palabra al que tiene la otra.
+    fn escribir(m: &mut Mesa, desde: &str, hasta: &str, textos: &[&str]) {
+        let parrafo = |texto: &str| parrafo_de(&m.vista, m.id(texto)).unwrap().id;
+        m.hacer(Accion::EscribirParrafos {
+            desde: parrafo(desde),
+            hasta: parrafo(hasta),
+            textos: textos.iter().map(|t| t.to_string()).collect(),
+        });
+    }
+
+    #[test]
+    fn escribir_conserva_las_dudas_de_lo_que_no_se_toca() {
+        let mut m = Mesa::nueva(&["dijo montana xkcd pasa."]);
+        assert_eq!(m.desconocidas(), ["montana", "xkcd"]);
+        let duda = m.id("xkcd");
+        escribir(&mut m, "dijo", "dijo", &["dijo la montaña xkcd y pasa."]);
+        assert_eq!(m.textos(), ["dijo la montaña xkcd y pasa."]);
+        assert_eq!(m.desconocidas(), ["xkcd"]);
+        assert_eq!(m.id("xkcd"), duda);
+        // Lo agregado se señala donde estaba lo que tiene antes.
+        let lugares = |t: &str| {
+            palabras(&m.vista)
+                .find(|p| p.texto == t)
+                .unwrap()
+                .lugares
+                .clone()
+        };
+        assert_eq!(lugares("y"), lugares("xkcd"));
+        m.hacer(Accion::Deshacer);
+        assert_eq!(m.textos(), ["dijo montana xkcd pasa."]);
+        m.hacer(Accion::Rehacer);
+        assert_eq!(m.textos(), ["dijo la montaña xkcd y pasa."]);
+    }
+
+    #[test]
+    fn se_puede_escribir_varias_veces_en_el_mismo_lugar() {
+        let mut m = Mesa::nueva(&["dijo pasa."]);
+        escribir(&mut m, "dijo", "dijo", &["dijo uno pasa."]);
+        escribir(&mut m, "dijo", "dijo", &["dijo cero uno pasa."]);
+        escribir(&mut m, "dijo", "dijo", &["dijo cero uno dos pasa."]);
+        escribir(&mut m, "dijo", "dijo", &["dijo cero dos pasa. fin"]);
+        escribir(&mut m, "dijo", "dijo", &["Ya dijo cero dos pasa. fin"]);
+        assert_eq!(m.textos(), ["Ya dijo cero dos pasa. fin"]);
+    }
+
+    #[test]
+    fn sigue_siendo_el_mismo_parrafo_aunque_pierda_su_principio() {
+        let mut m = Mesa::nueva(&["Uno dos tres."]);
+        let id = m.vista[0].id;
+        escribir(&mut m, "Uno", "Uno", &["tres."]);
+        assert_eq!((m.vista[0].id, m.textos()), (id, vec!["tres.".to_string()]));
+        escribir(&mut m, "tres.", "tres.", &["y tres.", "Cuatro."]);
+        assert_eq!((m.vista[0].id, m.vista.len()), (id, 2));
+        escribir(&mut m, "tres.", "tres.", &["", "Cinco."]);
+        assert_eq!(m.textos(), ["Cinco.", "Cuatro."]);
+        assert_eq!(m.vista[0].id, id);
+    }
+
+    #[test]
+    fn corta_un_parrafo_en_cualquier_letra() {
+        let mut m = Mesa::nueva(&["Dijo. Pasa mucho.", "Otro."]);
+        escribir(&mut m, "Dijo.", "Dijo.", &["Dijo.", "Pasa mucho."]);
+        assert_eq!(m.textos(), ["Dijo.", "Pasa mucho.", "Otro."]);
+        escribir(&mut m, "mucho.", "mucho.", &["Pasa mu", "cho."]);
+        assert_eq!(m.textos(), ["Dijo.", "Pasa mu", "cho.", "Otro."]);
+        m.hacer(Accion::UnirParrafo { id: m.id("cho.") });
+        assert_eq!(m.textos(), ["Dijo.", "Pasa mu cho.", "Otro."]);
+        m.hacer(Accion::Deshacer);
+        m.hacer(Accion::Deshacer);
+        m.hacer(Accion::Deshacer);
+        assert_eq!(m.textos(), ["Dijo. Pasa mucho.", "Otro."]);
+    }
+
+    #[test]
+    fn escribe_un_parrafo_que_no_estaba() {
+        let mut m = Mesa::nueva(&["Primera noche", "Pasa."]);
+        m.hacer(Accion::CambiarTipo {
+            ids: vec![m.id("noche")],
+            tipo: Tipo::Titulo,
+        });
+        escribir(
+            &mut m,
+            "noche",
+            "noche",
+            &["Primera noche", "Un texto nuevo."],
+        );
+        assert_eq!(m.textos(), ["Primera noche", "Un texto nuevo.", "Pasa."]);
+        assert_eq!(
+            m.vista[1].tipo,
+            Tipo::Texto,
+            "después de un título se escribe texto"
+        );
+    }
+
+    #[test]
+    fn borra_un_tramo_que_abarca_varios_parrafos() {
+        let mut m = Mesa::nueva(&["Uno dos.", "Tres.", "Cuatro cinco.", "Seis."]);
+        escribir(&mut m, "Uno", "cinco.", &["Uno cinco."]);
+        assert_eq!(m.textos(), ["Uno cinco.", "Seis."]);
+        m.hacer(Accion::Deshacer);
+        assert_eq!(m.textos().len(), 4);
+    }
+
+    #[test]
+    fn mueve_parrafos_y_los_nuevos_van_a_su_lugar() {
+        let mut m = Mesa::nueva(&["Uno.", "Dos.", "Tres."]);
+        let mover = |m: &mut Mesa, texto: &str, sentido| {
+            m.hacer(Accion::MoverParrafos {
+                ids: vec![m.id(texto)],
+                sentido,
+            })
+        };
+        mover(&mut m, "Tres.", Sentido::Arriba);
+        assert_eq!(m.textos(), ["Uno.", "Tres.", "Dos."]);
+        mover(&mut m, "Tres.", Sentido::Arriba);
+        assert_eq!(m.textos(), ["Tres.", "Uno.", "Dos."]);
+        // Ya no puede subir más, así que no hay nada que deshacer.
+        mover(&mut m, "Tres.", Sentido::Arriba);
+        m.hacer(Accion::Deshacer);
+        assert_eq!(m.textos(), ["Uno.", "Tres.", "Dos."]);
+
+        // Una página nueva va al final aunque el último párrafo se haya movido.
+        let renglon = renglon("Cuatro.", 0.0, 0.0);
+        let nueva = Bloque {
+            tipo: Tipo::Texto,
+            caja: renglon.caja(),
+            renglones: vec![renglon],
+        };
+        m.libro.agregar(vec![nueva], &diccionario());
+        m.vista = m.revision.ver(m.libro.parrafos(), &diccionario());
+        assert_eq!(m.textos(), ["Uno.", "Tres.", "Dos.", "Cuatro."]);
+        // Lo que se corta se queda junto, y se une con el que tenga antes en pantalla.
+        escribir(&mut m, "Tres.", "Tres.", &["Tres y", "medio."]);
+        assert_eq!(m.textos(), ["Uno.", "Tres y", "medio.", "Dos.", "Cuatro."]);
+        m.hacer(Accion::UnirParrafo { id: m.id("Dos.") });
+        assert_eq!(m.textos(), ["Uno.", "Tres y", "medio. Dos.", "Cuatro."]);
+        mover(&mut m, "Dos.", Sentido::Abajo);
+        assert_eq!(m.textos(), ["Uno.", "Tres y", "Cuatro.", "medio. Dos."]);
+    }
+
+    #[test]
+    fn da_estilo_a_varios_y_se_deshace_junto() {
+        let mut m = Mesa::nueva(&["Uno.", "Dos."]);
+        let ids = vec![m.id("Uno."), m.id("Dos.")];
+        m.hacer(Accion::DarEstilo {
+            ids: ids.clone(),
+            estilo: CambioDeEstilo::Espacio(true),
+        });
+        m.hacer(Accion::DarEnfasis {
+            ids,
+            cursiva: Some(true),
+            negrita: None,
+        });
+        assert!(m.vista.iter().all(|p| p.estilo.espacio));
+        assert!(palabras(&m.vista).all(|p| p.enfasis.cursiva && !p.enfasis.negrita));
+        m.hacer(Accion::Deshacer);
+        assert!(palabras(&m.vista).all(|p| !p.enfasis.cursiva));
+        assert!(m.vista.iter().all(|p| p.estilo.espacio));
+    }
+
+    /// Un libro con tres notas, ya numeradas.
+    fn con_notas(texto: &str) -> Mesa {
+        let mut m = Mesa::nueva(&[texto, "(14) Pasa.", "(15) Pasa.", "(16) Pasa."]);
+        m.revision.poner_llamadas_elevadas(true);
+        for id in ["(14)", "(15)", "(16)"].map(|n| {
+            m.vista[1..]
+                .iter()
+                .find_map(|p| p.palabras.iter().find(|w| w.texto == n))
+                .unwrap()
+                .id
+        }) {
+            m.hacer(Accion::CambiarTipo {
+                ids: vec![id],
+                tipo: Tipo::Nota,
+            });
+        }
+        m.revision.hechos.clear();
+        m.numerar();
+        m
+    }
+
+    #[test]
+    fn numera_las_notas_sin_dar_nada_por_revisado() {
+        let m = con_notas("dijo xkcd (14), montaña (15) dijo (16) montaña (a5).");
+        assert!(!m.revision.se_puede_deshacer());
+        assert_eq!(
+            m.textos(),
+            [
+                "dijo xkcd¹, montaña² dijo³ montaña (a5).",
+                "¹ Pasa.",
+                "² Pasa.",
+                "³ Pasa."
+            ]
+        );
+        // La desconocida lo sigue siendo, y la llamada que no se sabe de quién es se marca.
+        assert_eq!(m.desconocidas(), ["xkcd¹,"]);
+        let sin_nota = palabras(&m.vista).find(|p| p.duda == Some(Duda::Llamada));
+        assert_eq!(sin_nota.unwrap().texto, "(a5).");
+    }
+
+    #[test]
+    fn al_quitar_una_nota_cambian_las_que_siguen_y_se_deshace_junto() {
+        let mut m = con_notas("dijo (14), montaña (15) y (16).");
+        let antes = m.textos();
+        let nota = m.vista[2].palabras.iter().map(|p| p.id).collect::<Vec<_>>();
+        m.hacer(Accion::Escribir {
+            id: nota[1],
+            texto: String::new(),
+        });
+        m.numerar();
+        m.hacer(Accion::Escribir {
+            id: nota[0],
+            texto: String::new(),
+        });
+        m.numerar();
+        assert_eq!(m.textos(), ["dijo¹, montaña (2) y².", "¹ Pasa.", "² Pasa."]);
+        m.hacer(Accion::Deshacer);
+        m.hacer(Accion::Deshacer);
+        m.numerar();
+        assert_eq!(m.textos(), antes);
+    }
+
+    #[test]
+    fn no_vuelve_a_poner_la_llamada_que_alguien_quito() {
+        let mut m = con_notas("dijo (14), montaña (15) y (16).");
+        m.hacer(Accion::Escribir {
+            id: m.id("montaña²"),
+            texto: "montaña".to_string(),
+        });
+        m.numerar();
+        assert_eq!(m.textos()[0], "dijo¹, montaña y³.");
+        let quitada = &m.revision.correcciones[&m.id("montaña")];
+        assert_eq!(quitada.llamada, DeQuien::Quitada);
+    }
+
+    #[test]
+    fn el_salto_se_queda_donde_se_puso() {
+        let mut m = Mesa::nueva(&["Dijo. Pasa mucho.", "Otro."]);
+        let dar = |m: &mut Mesa, estilo| {
+            let ids = vec![m.id("Dijo.")];
+            m.hacer(Accion::DarEstilo { ids, estilo });
+        };
+        dar(&mut m, CambioDeEstilo::Salto(true));
+        dar(&mut m, CambioDeEstilo::Espacio(true));
+        escribir(&mut m, "Dijo.", "Dijo.", &["Dijo.", "Pasa mucho."]);
+        m.hacer(Accion::SepararParrafo { id: m.id("mucho.") });
+        let ver = |m: &Mesa| -> Vec<(bool, bool)> {
+            let estilos = m.vista.iter().map(|p| p.estilo);
+            estilos.map(|e| (e.salto, e.espacio)).collect()
+        };
+        assert_eq!(
+            ver(&m),
+            [(true, true), (false, true), (false, true), (false, false)]
+        );
+        dar(&mut m, CambioDeEstilo::Quitar);
+        assert_eq!(ver(&m)[0], (true, false));
+    }
+
+    #[test]
+    fn reemplaza_solo_las_imagenes() {
+        let mut m = Mesa::nueva(&["Uno."]);
+        let caja = m.vista[0].lugar.caja;
+        let imagen = Bloque {
+            tipo: Tipo::Imagen,
+            caja,
+            renglones: Vec::new(),
+        };
+        m.libro.agregar(vec![imagen], &diccionario());
+        m.vista = m.revision.ver(m.libro.parrafos(), &diccionario());
+        for (parrafo, esperada) in [(0, None), (1, Some("otra.jpg"))] {
+            m.hacer(Accion::PonerImagen {
+                id: m.vista[parrafo].palabras[0].id,
+                archivo: Some("otra.jpg".into()),
+            });
+            assert_eq!(m.vista[parrafo].imagen.as_deref(), esperada);
+        }
+        m.hacer(Accion::Deshacer);
+        assert_eq!(m.vista[1].imagen, None);
     }
 
     #[test]

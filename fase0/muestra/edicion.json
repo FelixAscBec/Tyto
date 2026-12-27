@@ -50,8 +50,13 @@
        "nota": {
         "llamada": "1",
         "parrafos": [
-         "Eran cuarenta y siete, según el inventario de 1957."
-        ]
+         [
+          {
+           "texto": "Eran cuarenta y siete, según el inventario de 1957."
+          }
+         ]
+        ],
+        "numero": 1
        }
       },
       {
@@ -117,9 +122,18 @@
        "nota": {
         "llamada": "2",
         "parrafos": [
-         "Los relojes de aquella marca llevaban un muelle de más.",
-         "Nadie supo nunca para qué servía."
-        ]
+         [
+          {
+           "texto": "Los relojes de aquella marca llevaban un muelle de más."
+          }
+         ],
+         [
+          {
+           "texto": "Nadie supo nunca para qué servía."
+          }
+         ]
+        ],
+        "numero": 2
        }
       }
      ]
@@ -203,8 +217,13 @@
       "nota": {
        "llamada": "*",
        "parrafos": [
-        "El título es del siglo XIX, y se nota."
-       ]
+        [
+         {
+          "texto": "El título es del siglo XIX, y se nota."
+         }
+        ]
+       ],
+       "numero": 3
       }
      }
     ]
@@ -260,8 +279,13 @@
      "nota": {
       "llamada": "7",
       "parrafos": [
-       "Véase el apéndice B, págs. 201-214. Algunos autores prefieren la forma «Brizuela», con zeta."
-      ]
+       [
+        {
+         "texto": "Véase el apéndice B, págs. 201-214. Algunos autores prefieren la forma «Brizuela», con zeta."
+        }
+       ]
+      ],
+      "numero": 4
      }
     },
     {
@@ -378,10 +402,194 @@
        "nota": {
         "llamada": "2",
         "parrafos": [
-         "Los relojes de aquella marca llevaban un muelle de más.",
-         "Nadie supo nunca para qué servía."
-        ]
+         [
+          {
+           "texto": "Los relojes de aquella marca llevaban un muelle de más."
+          }
+         ],
+         [
+          {
+           "texto": "Nadie supo nunca para qué servía."
+          }
+         ]
+        ],
+        "numero": 5
        }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "nombre": "Lo que elige quien revisa",
+   "titulo": [
+    [
+     {
+      "clase": "texto",
+      "texto": "Lo que elige quien revisa"
+     }
+    ]
+   ],
+   "piezas": [
+    {
+     "clase": "parrafo",
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "Este párrafo va como todos. Cita "
+      },
+      {
+       "clase": "texto",
+       "texto": "Las horas quietas",
+       "cursiva": true
+      },
+      {
+       "clase": "texto",
+       "texto": ", un libro que tampoco existe, y subraya una "
+      },
+      {
+       "clase": "texto",
+       "texto": "palabra importante",
+       "negrita": true
+      },
+      {
+       "clase": "texto",
+       "texto": " y otra "
+      },
+      {
+       "clase": "texto",
+       "texto": "todavía más",
+       "negrita": true,
+       "cursiva": true
+      },
+      {
+       "clase": "texto",
+       "texto": "."
+      }
+     ]
+    },
+    {
+     "clase": "subtitulo",
+     "nivel": 2,
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "Un subtítulo, de nivel 2"
+      }
+     ]
+    },
+    {
+     "clase": "parrafo",
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "Texto debajo del subtítulo, lo bastante largo para que ocupe más de un renglón y se note cómo queda la sangría."
+      }
+     ]
+    },
+    {
+     "clase": "subtitulo",
+     "nivel": 3,
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "Un apartado, de nivel 3"
+      }
+     ]
+    },
+    {
+     "clase": "parrafo",
+     "estilo": {
+      "sangria": "ninguna"
+     },
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "Este no lleva sangría en el primer renglón, como se usa en algunos libros después de un título. Sigue un poco más para llenar el renglón."
+      }
+     ]
+    },
+    {
+     "clase": "subtitulo",
+     "nivel": 4,
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "Un subapartado, de nivel 4"
+      }
+     ]
+    },
+    {
+     "clase": "parrafo",
+     "estilo": {
+      "sangria": "bloque",
+      "espacio": true
+     },
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "Una cita larga entra por los dos lados. Así se distingue de lo que dice quien escribe, sin necesidad de comillas al principio de cada renglón."
+      }
+     ]
+    },
+    {
+     "clase": "parrafo",
+     "estilo": {
+      "alineacion": "derecha",
+      "espacio": true
+     },
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "A la derecha, como una firma"
+      }
+     ]
+    },
+    {
+     "clase": "parrafo",
+     "estilo": {
+      "alineacion": "centro"
+     },
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "* * *"
+      }
+     ]
+    },
+    {
+     "clase": "parrafo",
+     "estilo": {
+      "alineacion": "izquierda",
+      "espacio": true
+     },
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "A la izquierda y sin justificar, este párrafo deja el borde derecho disparejo, que es lo que se busca cuando se copia una carta o una lista."
+      }
+     ]
+    },
+    {
+     "clase": "subtitulo",
+     "nivel": 2,
+     "estilo": {
+      "alineacion": "izquierda",
+      "salto": true
+     },
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "Un subtítulo a la izquierda"
+      }
+     ]
+    },
+    {
+     "clase": "parrafo",
+     "trozos": [
+      {
+       "clase": "texto",
+       "texto": "Un salto lo trajo a otra página. Y aquí termina."
       }
      ]
     }

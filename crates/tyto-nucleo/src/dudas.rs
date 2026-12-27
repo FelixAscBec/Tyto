@@ -1,10 +1,13 @@
 //! Decide qué palabras se resaltan: amarillo por letra dudosa, rojo por no estar en el diccionario.
 
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 
 use anyhow::{Context, Result, anyhow};
 use spellbook::Dictionary;
 
+use crate::llamadas::es_elevada;
 use crate::ocr::{Palabra, Renglon};
 
 /// Umbrales elegidos en la fase 0. Ver `README.md`.
@@ -16,9 +19,20 @@ pub const LETRA_OMITIDA: f32 = 0.1;
 /// Una palabra desconocida que se repite y se lee así de segura suele ser un nombre propio.
 pub const SEGURA: f32 = 0.98;
 
-pub struct Diccionario(Dictionary);
+pub struct Diccionario {
+    palabras: Dictionary,
+    /// Las que ya se buscaron. El libro se revisa entero con cada cambio, y casi todo se repite.
+    buscadas: Mutex<HashMap<String, bool>>,
+}
 
 impl Diccionario {
+    fn nuevo(palabras: Dictionary) -> Self {
+        Self {
+            palabras,
+            buscadas: Mutex::default(),
+        }
+    }
+
     pub fn abrir(carpeta: &Path) -> Result<Self> {
         let leer = |nombre: &str| {
             let ruta = carpeta.join(nombre);
@@ -26,7 +40,7 @@ impl Diccionario {
         };
         let diccionario = Dictionary::new(&leer("index.aff")?, &leer("index.dic")?)
             .map_err(|e| anyhow!("diccionario dañado: {e}"))?;
-        Ok(Self(diccionario))
+        Ok(Self::nuevo(diccionario))
     }
 
     /// Lo que no tiene letras, como un número o una raya, no es asunto del diccionario.
@@ -39,13 +53,23 @@ impl Diccionario {
         limpia
             .split(|c: char| !c.is_alphanumeric())
             .filter(|parte| !parte.is_empty())
-            .all(|parte| es_romano(parte) || self.0.check(parte))
+            .all(|parte| es_romano(parte) || self.esta(parte))
+    }
+
+    fn esta(&self, palabra: &str) -> bool {
+        let mut buscadas = self.buscadas.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(esta) = buscadas.get(palabra) {
+            return *esta;
+        }
+        let esta = self.palabras.check(palabra);
+        buscadas.insert(palabra.to_string(), esta);
+        esta
     }
 
     /// Palabras del diccionario que se le parecen. Puede tardar decenas de milisegundos.
     pub fn parecidas(&self, palabra: &str) -> Vec<String> {
         let mut parecidas = Vec::new();
-        self.0.suggest(palabra, &mut parecidas);
+        self.palabras.suggest(palabra, &mut parecidas);
         parecidas
     }
 }
@@ -81,9 +105,9 @@ fn es_romano(palabra: &str) -> bool {
     !palabra.is_empty() && resto.is_empty()
 }
 
-/// Quita comillas, rayas y puntos de las orillas.
+/// Quita comillas, rayas y puntos de las orillas, y la llamada de una nota: «musas¹⁴,» es «musas».
 pub fn sin_puntuacion(palabra: &str) -> &str {
-    palabra.trim_matches(|c: char| !c.is_alphanumeric())
+    palabra.trim_matches(|c: char| !c.is_alphanumeric() || es_elevada(c))
 }
 
 /// Palabras de la página en orden, con la forma que hay que buscar en el diccionario.
@@ -122,7 +146,7 @@ pub(crate) mod pruebas {
     pub(crate) fn diccionario() -> Diccionario {
         let aff = "SET UTF-8\n";
         let dic = "4\nmontaña\ndijo\npasa\nrespondió\n";
-        Diccionario(Dictionary::new(aff, dic).unwrap())
+        Diccionario::nuevo(Dictionary::new(aff, dic).unwrap())
     }
 
     #[test]

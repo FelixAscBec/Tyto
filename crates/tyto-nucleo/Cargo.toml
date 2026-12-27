@@ -12,6 +12,7 @@ anyhow.workspace = true
 clap = { version = "4", features = ["derive"], optional = true }
 comemo = "0.5"
 flate2 = "1"
+fontdb = "0.23"
 hayro = "0.10"
 heif-oxide = "0.4"
 image.workspace = true
@@ -24,6 +25,7 @@ serde.workspace = true
 serde_json.workspace = true
 spellbook = "0.4"
 time = { version = "0.3", default-features = false, features = ["std", "formatting"] }
+ttf-parser = "0.25"
 typst = "0.15"
 typst-assets = { version = "0.15", features = ["fonts"] }
 typst-layout = "0.15"

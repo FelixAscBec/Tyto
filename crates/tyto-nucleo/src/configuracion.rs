@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::formato::AjustesDeExportar;
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Configuracion {
     /// Cómo salen los libros, salvo en lo que cada uno haya cambiado.

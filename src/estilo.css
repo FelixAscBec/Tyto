@@ -353,6 +353,24 @@ legend {
   gap: 8px 12px;
 }
 
+/* Sobre papel blanco, también con la ventana oscura. */
+.muestra {
+  grid-column: 1 / -1;
+  width: 100%;
+  aspect-ratio: 230 / 58;
+  background: #ffffff;
+  border: 1px solid #b9b5c4;
+  border-radius: 6px;
+}
+
+.pares .ayuda {
+  grid-column: 1 / -1;
+}
+
+.pares .ayuda:empty {
+  display: none;
+}
+
 .opciones {
   display: grid;
   gap: 8px;

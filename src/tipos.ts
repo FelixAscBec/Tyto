@@ -150,11 +150,15 @@ export type Resumen = {
 /** En milímetros. El interior es el del lomo. */
 export type Margenes = Record<"interior" | "exterior" | "superior" | "inferior", number>;
 
+/** Una letra de la computadora. */
+export type LetraInstalada = { nombre: string; cursiva: boolean };
+
 /** Cómo es el PDF. En un EPUB lo decide quien lee. */
 export type Diseno = {
   hoja: "libro" | "a5" | "media_carta" | "seis_por_nueve" | "a4" | "carta";
   margenes: Margenes;
-  letra: "libertinus" | "computer_modern";
+  /** «libertinus», «computer_modern» o el nombre de una letra de la computadora. */
+  letra: string;
   /** En puntos. */
   tamano: number;
   interlineado: "compacto" | "normal" | "amplio" | "doble";

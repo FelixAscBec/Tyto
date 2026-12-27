@@ -6,7 +6,6 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::LazyLock;
 
 use anyhow::{Context, Result, anyhow};
 use image::codecs::jpeg::JpegEncoder;
@@ -25,19 +24,25 @@ use typst_pdf::PdfOptions;
 use typst_render::RenderOptions;
 
 use crate::edicion::{Edicion, NotasDeCapitulo, Portada};
-use crate::formato::Hoja;
+use crate::formato::{Hoja, Letra};
+use crate::letras::Surtido;
 use crate::parrafos::IdPalabra;
 
 const PLANTILLA: &str = include_str!("libro.typ");
 
+const MUESTRA: &str = r#"
+#let letra = json("libro.json")
+#set page(width: 230pt, height: 58pt, margin: (x: 9pt, y: 0pt))
+#set text(font: letra.nombres, size: 11pt, lang: "es")
+#show strong: set text(stroke: if letra.sin_negrita { 0.03em })
+#set par(leading: 0.62em)
+#set align(horizon)
+En un lugar de la Mancha, de cuyo nombre no quiero acordarme… \
+_En cursiva_, *en negrita* y 0123456789.
+"#;
+
 /// Con la página de 210 mm de alto, son unos 1600 píxeles.
 const PIXELES_POR_PUNTO: f64 = 2.7;
-
-static LETRAS: LazyLock<Vec<Font>> = LazyLock::new(|| {
-    typst_assets::fonts()
-        .flat_map(|datos| Font::iter(Bytes::new(datos)))
-        .collect()
-});
 
 /// El libro entero en PDF.
 pub fn pdf(edicion: &Edicion) -> Result<Vec<u8>> {
@@ -157,9 +162,22 @@ impl VistaPrevia {
     }
 }
 
+/// Unos renglones con esa letra, en PNG, para elegirla viéndola. `ancho` va en píxeles.
+pub fn muestra(letra: &Letra, ancho: u32) -> Result<Vec<u8>> {
+    let documento = compilar(&Taller::de_muestra(letra)?)?;
+    VistaPrevia {
+        documento,
+        lugares: HashMap::new(),
+    }
+    .pagina(1, ancho)
+}
+
 fn componer(edicion: &Edicion, solo_portada: bool) -> Result<PagedDocument> {
-    let taller = Taller::nuevo(edicion, solo_portada)?;
-    let documento = typst::compile(&taller).output;
+    compilar(&Taller::nuevo(edicion, solo_portada)?)
+}
+
+fn compilar(taller: &Taller) -> Result<PagedDocument> {
+    let documento = typst::compile(taller).output;
     // Typst guarda lo que calculó por si se compone otra vez, y un libro ocupa mucho.
     comemo::evict(0);
     documento.map_err(|errores| explicar(&errores))
@@ -175,7 +193,7 @@ struct Datos<'a> {
     #[serde(flatten)]
     edicion: &'a Edicion,
     notas: Vec<NotasDeCapitulo<'a>>,
-    diseno: Diseno,
+    diseno: Diseno<'a>,
     /// Falta si la portada llena la página.
     encuadre: Option<Encuadre>,
     solo_portada: bool,
@@ -231,17 +249,32 @@ impl Encuadre {
 
 /// Lo que se eligió, en las medidas de Typst.
 #[derive(Serialize)]
-struct Diseno {
+struct Diseno<'a> {
     ancho: f32,
     alto: f32,
-    letra: &'static str,
+    letra: LetraElegida<'a>,
     entre_renglones: f32,
+}
+
+#[derive(Serialize)]
+struct LetraElegida<'a> {
+    nombres: &'a [String],
+    sin_negrita: bool,
+}
+
+impl<'a> From<&'a Surtido> for LetraElegida<'a> {
+    fn from(surtido: &'a Surtido) -> Self {
+        Self {
+            nombres: &surtido.nombres,
+            sin_negrita: surtido.sin_negrita,
+        }
+    }
 }
 
 /// Lo que Typst puede ver: la plantilla, el libro y sus imágenes. Nada más del disco.
 struct Taller {
     biblioteca: LazyHash<Library>,
-    letras: LazyHash<FontBook>,
+    letras: Surtido,
     plantilla: Source,
     datos: Bytes,
     portada: Option<PathBuf>,
@@ -250,8 +283,6 @@ struct Taller {
 
 impl Taller {
     fn nuevo(edicion: &Edicion, solo_portada: bool) -> Result<Self> {
-        let ruta = VirtualPath::new("libro.typ").map_err(|e| anyhow!("{e:?}"))?;
-        let id = RootedPath::new(VirtualRoot::Project, ruta).intern();
         let ajustes = &edicion.ajustes;
         // Sola, la portada es para un EPUB, donde el tamaño de la página no existe.
         let hoja = if solo_portada {
@@ -268,27 +299,45 @@ impl Taller {
             }
             Portada::Letras => None,
         };
+        let letras = Surtido::con(&ajustes.letra);
+        let datos = serde_json::to_vec(&Datos {
+            edicion,
+            notas: edicion.notas_al_final(),
+            diseno: Diseno {
+                ancho,
+                alto,
+                letra: (&letras).into(),
+                entre_renglones: ajustes.interlineado.espacio(),
+            },
+            encuadre,
+            solo_portada,
+        })?;
         Ok(Self {
-            biblioteca: LazyHash::new(<Library as LibraryExt>::default()),
-            letras: LazyHash::new(FontBook::from_fonts(LETRAS.iter())),
-            plantilla: Source::new(id, PLANTILLA.to_string()),
-            datos: Bytes::new(serde_json::to_vec(&Datos {
-                edicion,
-                notas: edicion.notas_al_final(),
-                diseno: Diseno {
-                    ancho,
-                    alto,
-                    letra: ajustes.letra.nombre(),
-                    entre_renglones: ajustes.interlineado.espacio(),
-                },
-                encuadre,
-                solo_portada,
-            })?),
             portada: match &edicion.portada {
                 Portada::Foto { archivo } => Some(archivo.clone()),
                 Portada::Letras => None,
             },
             imagenes: edicion.imagenes.clone(),
+            ..Self::con(PLANTILLA, letras, datos)?
+        })
+    }
+
+    fn de_muestra(letra: &Letra) -> Result<Self> {
+        let letras = Surtido::con(letra);
+        let datos = serde_json::to_vec(&LetraElegida::from(&letras))?;
+        Self::con(MUESTRA, letras, datos)
+    }
+
+    fn con(plantilla: &str, letras: Surtido, datos: Vec<u8>) -> Result<Self> {
+        let ruta = VirtualPath::new("libro.typ").map_err(|e| anyhow!("{e:?}"))?;
+        let id = RootedPath::new(VirtualRoot::Project, ruta).intern();
+        Ok(Self {
+            biblioteca: LazyHash::new(<Library as LibraryExt>::default()),
+            letras,
+            plantilla: Source::new(id, plantilla.to_string()),
+            datos: Bytes::new(datos),
+            portada: None,
+            imagenes: Vec::new(),
         })
     }
 }
@@ -299,7 +348,7 @@ impl World for Taller {
     }
 
     fn book(&self) -> &LazyHash<FontBook> {
-        &self.letras
+        &self.letras.catalogo
     }
 
     fn main(&self) -> FileId {
@@ -330,7 +379,7 @@ impl World for Taller {
     }
 
     fn font(&self, indice: usize) -> Option<Font> {
-        LETRAS.get(indice).cloned()
+        self.letras.letra(indice)
     }
 
     fn today(&self, _: Option<Duration>) -> Option<Datetime> {
@@ -462,31 +511,31 @@ mod pruebas {
         let margenes = |m| {
             con(AjustesDeExportar {
                 margenes: margen(m),
-                ..normal
+                ..normal.clone()
             })
         };
         assert!(margenes(45.0) > margenes(10.0) * 2);
-        let tamano = |tamano| con(AjustesDeExportar { tamano, ..normal });
+        let tamano = |tamano| {
+            con(AjustesDeExportar {
+                tamano,
+                ..normal.clone()
+            })
+        };
         assert!(tamano(18.0) > tamano(10.5) * 2);
         let entre = |interlineado| {
             con(AjustesDeExportar {
                 interlineado,
-                ..normal
+                ..normal.clone()
             })
         };
         assert!(entre(Interlineado::Doble) > entre(Interlineado::Compacto));
-        let hoja = |hoja| con(AjustesDeExportar { hoja, ..normal });
+        let hoja = |hoja| {
+            con(AjustesDeExportar {
+                hoja,
+                ..normal.clone()
+            })
+        };
         assert!(hoja(Hoja::Libro) > hoja(Hoja::Carta));
-    }
-
-    /// Typst no avisa si le falta una letra: pone otra.
-    #[test]
-    fn trae_todas_las_letras() {
-        let libro_de_letras = FontBook::from_fonts(LETRAS.iter());
-        for letra in [Letra::Libertinus, Letra::ComputerModern] {
-            let nombre = letra.nombre().to_lowercase();
-            assert!(libro_de_letras.contains_family(&nombre), "{nombre}");
-        }
     }
 
     #[test]

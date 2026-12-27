@@ -291,11 +291,16 @@
         <label>
           Letra
           <select name="letra">
-            <option value="libertinus">Libertinus</option>
-            <option value="computer_modern">Computer Modern</option>
+            <optgroup label="Las de Tyto">
+              <option value="libertinus">Libertinus</option>
+              <option value="computer_modern">Computer Modern</option>
+            </optgroup>
+            <optgroup label="Instaladas en la computadora" data-instaladas></optgroup>
           </select>
         </label>
         <label>Tamaño, en puntos <input type="number" name="tamano" min="8" max="18" step="0.5" required /></label>
+        <img class="muestra" data-muestra alt="Unos renglones con la letra elegida" />
+        <p class="ayuda" data-sobre-la-letra role="status"></p>
         <label>
           Entre renglones
           <select name="interlineado">

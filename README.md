@@ -27,7 +27,8 @@ Todo ocurre en tu equipo: no sube nada a internet. Funciona en Windows, macOS y 
 - Guarda solo cada página y cada corrección. Al abrir un libro, sigue donde te quedaste.
 - Pausa y reanuda la lectura, y permite agregar páginas después.
 - Exporta en EPUB y en PDF con capítulos, índice, portada, imágenes y notas enlazadas.
-- En el PDF eliges el tamaño de la página, los márgenes, la letra y qué lleva cada página.
+- En el PDF eliges el tamaño de la página, los márgenes, la letra y qué lleva cada página. Sirven las
+  letras instaladas en tu computadora.
 - Alterna las páginas originales con una vista previa del PDF, al lado del texto. Se actualiza mientras
   editas y señala el párrafo del cursor.
 - Antes de exportar, avisa de las dudas sin revisar y de las páginas que faltan.
@@ -71,6 +72,10 @@ El botón **Configuración** de la biblioteca guarda lo que vale para todos los 
 - El formato y el lugar de las notas al exportar.
 - El diseño del PDF: tamaño de página, márgenes, letra, renglones, párrafos, índice, encabezados,
   números de página y si los capítulos empiezan en página derecha.
+
+En **Letra** aparecen las dos que trae Tyto y las instaladas en la computadora que sirven para escribir
+en español, con unos renglones de muestra. Si la que eliges no tiene cursiva, esas palabras salen con la
+de Libertinus. Si un día no está instalada, el libro sale completo con Libertinus y la ventana lo avisa.
 
 Al exportar un libro puedes cambiarle el diseño solo a ese. Lo que no le cambies sigue a la
 configuración, aunque la cambies después.

@@ -154,21 +154,33 @@ impl Hoja {
     }
 }
 
-/// Las que Tyto trae, para que el libro salga igual en cualquier computadora.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// La del PDF. Tyto trae dos, para que el libro salga igual en cualquier computadora.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
 pub enum Letra {
     #[default]
     Libertinus,
     ComputerModern,
+    /// Una de las instaladas en la computadora, por su nombre.
+    Instalada(String),
 }
 
-impl Letra {
-    /// Como la conoce Typst.
-    pub fn nombre(self) -> &'static str {
-        match self {
-            Self::Libertinus => "Libertinus Serif",
-            Self::ComputerModern => "New Computer Modern",
+impl From<String> for Letra {
+    fn from(nombre: String) -> Self {
+        match nombre.as_str() {
+            "" | "libertinus" => Self::Libertinus,
+            "computer_modern" => Self::ComputerModern,
+            _ => Self::Instalada(nombre),
+        }
+    }
+}
+
+impl From<Letra> for String {
+    fn from(letra: Letra) -> Self {
+        match letra {
+            Letra::Libertinus => "libertinus".to_string(),
+            Letra::ComputerModern => "computer_modern".to_string(),
+            Letra::Instalada(nombre) => nombre,
         }
     }
 }
@@ -206,7 +218,7 @@ pub enum Separacion {
 
 /// Lo que se elige al exportar. Hay unos ajustes para todos los libros, y cada libro puede cambiar
 /// los suyos.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AjustesDeExportar {
     /// Todas las notas juntas al final del libro, y no al pie de cada página.
@@ -286,5 +298,18 @@ mod pruebas {
         let buenos = locos.dentro_de_lo_posible();
         assert_eq!((buenos.interior, buenos.exterior), (45.0, 10.0));
         assert_eq!((buenos.superior, buenos.inferior), (21.0, 12.0));
+    }
+
+    #[test]
+    fn la_letra_se_guarda_por_su_nombre() {
+        for (letra, nombre) in [
+            (Letra::Libertinus, "libertinus"),
+            (Letra::ComputerModern, "computer_modern"),
+            (Letra::Instalada("EB Garamond".to_string()), "EB Garamond"),
+        ] {
+            let guardada = serde_json::to_value(&letra).unwrap();
+            assert_eq!(guardada, nombre);
+            assert_eq!(serde_json::from_value::<Letra>(guardada).unwrap(), letra);
+        }
     }
 }

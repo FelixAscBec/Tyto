@@ -1007,7 +1007,7 @@ mod pruebas {
         let mut general = b.configuracion().unwrap();
         general.exportar.tamano = 12.0;
         general.exportar.margenes.interior = 30.0;
-        b.guardar_configuracion(general).unwrap();
+        b.guardar_configuracion(general.clone()).unwrap();
         let esperados = AjustesDeExportar {
             tamano: 12.0,
             ..ajustes
@@ -1018,7 +1018,7 @@ mod pruebas {
         b.guardar_ajustes_de_exportar(id, &general.exportar)
             .unwrap();
         general.exportar.margenes.interior = 15.0;
-        b.guardar_configuracion(general).unwrap();
+        b.guardar_configuracion(general.clone()).unwrap();
         assert_eq!(b.ajustes_de_exportar(id).unwrap(), general.exportar);
     }
 

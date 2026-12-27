@@ -67,6 +67,8 @@ fn main() {
             ordenes::configuracion,
             ordenes::configuracion_de_fabrica,
             ordenes::configurar,
+            ordenes::letras_instaladas,
+            ordenes::muestra_de_letra,
             ordenes::mostrar_biblioteca,
             ordenes::licencias,
             ordenes::ver_codigo,

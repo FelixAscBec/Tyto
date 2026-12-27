@@ -14,6 +14,7 @@ pub mod epub;
 mod escritura;
 pub mod formato;
 pub mod impresion;
+pub mod letras;
 pub mod libro;
 mod llamadas;
 mod notas;

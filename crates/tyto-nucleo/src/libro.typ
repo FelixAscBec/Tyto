@@ -12,7 +12,9 @@
 
 // Los demás tamaños van en proporción al del texto, que de fábrica es de 10.5 puntos.
 #let tamano(puntos) = ajustes.tamano * puntos / 10.5 * 1pt
-#set text(font: diseno.letra, size: tamano(10.5), lang: "es", hyphenate: ajustes.guiones)
+#set text(font: diseno.letra.nombres, size: tamano(10.5), lang: "es", hyphenate: ajustes.guiones)
+// Hay letras que no traen negrita, y sin esto saldría igual que lo demás.
+#show strong: set text(stroke: if diseno.letra.sin_negrita { 0.03em })
 
 // En español la sangría va en todos los párrafos, también en el primero.
 #let con-sangria = (amount: 1.3em, all: true)

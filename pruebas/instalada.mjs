@@ -186,6 +186,20 @@ try {
   await insistir("poner clara la ventana", 10, async () => !(await oscura()));
   comprobar(true, "Cambia la apariencia desde la configuración");
 
+  await pulsar("abrir-configuracion");
+  const enElDiseno = (que) =>
+    evaluar(`return document.querySelector("#configuracion [data-diseno]").querySelector${que}`);
+  await insistir("mostrar unos renglones con la letra del PDF", 20, () =>
+    enElDiseno(`("[data-muestra]").naturalWidth > 0`),
+  );
+  // Las de GitHub con Linux casi no traen.
+  const instaladas = (await app("letras_instaladas")).length;
+  comprobar(
+    (await enElDiseno(`All("[data-instaladas] option").length`)) === instaladas,
+    `Ofrece las letras de la computadora: ${instaladas}`,
+  );
+  await pulsar("cancelar-configuracion");
+
   await app("plugin:event|emit", {
     event: "tauri://drag-drop",
     payload: { paths: FOTOS, position: { x: 100, y: 100 } },

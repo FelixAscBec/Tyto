@@ -15,8 +15,9 @@ use tauri::{AppHandle, Manager, State, Theme};
 use tyto_nucleo::biblioteca::{Ficha, IdLibro};
 use tyto_nucleo::busqueda::Consulta;
 use tyto_nucleo::configuracion::{Apariencia, Configuracion, FormatoDeLibro};
-use tyto_nucleo::formato::AjustesDeExportar;
+use tyto_nucleo::formato::{AjustesDeExportar, Letra};
 use tyto_nucleo::impresion::{LugarImpreso, VistaPrevia};
+use tyto_nucleo::letras::{self, LetraInstalada};
 use tyto_nucleo::original::{abrir_foto, es_foto, es_pdf, ordenar_por_nombre};
 use tyto_nucleo::parrafos::IdPalabra;
 use tyto_nucleo::revision::{Accion, Detalle};
@@ -506,6 +507,20 @@ pub fn configuracion(estado: State<'_, Estado>) -> Respuesta<Configuracion> {
 #[tauri::command]
 pub fn configuracion_de_fabrica() -> Configuracion {
     Configuracion::default()
+}
+
+/// Las letras de la computadora que se pueden usar en el PDF.
+#[tauri::command(async)]
+pub fn letras_instaladas() -> Vec<LetraInstalada> {
+    letras::instaladas()
+}
+
+/// Unos renglones con esa letra, en PNG.
+#[tauri::command(async)]
+pub fn muestra_de_letra(letra: Letra, ancho: u32) -> Respuesta<Response> {
+    impresion::muestra(&letra, ancho)
+        .map(Response::new)
+        .map_err(explicar)
 }
 
 /// Guarda la configuración y la devuelve como quedó.

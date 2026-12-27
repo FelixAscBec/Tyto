@@ -574,7 +574,8 @@
      "clase": "subtitulo",
      "nivel": 2,
      "estilo": {
-      "alineacion": "izquierda"
+      "alineacion": "izquierda",
+      "salto": true
      },
      "trozos": [
       {
@@ -588,7 +589,7 @@
      "trozos": [
       {
        "clase": "texto",
-       "texto": "Y aquí termina."
+       "texto": "Un salto lo trajo a otra página. Y aquí termina."
       }
      ]
     }

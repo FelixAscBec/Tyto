@@ -824,7 +824,7 @@ impl<'a> Cambios<'a> {
 fn separar(correccion: &mut Correccion, tipo: Tipo, estilo: Estilo) {
     correccion.empieza_parrafo = Some(true);
     correccion.tipo = Some(tipo);
-    correccion.estilo = estilo;
+    correccion.estilo = estilo.del_corte();
 }
 
 struct Armado<'a> {
@@ -1377,6 +1377,29 @@ pub(crate) mod pruebas {
         m.hacer(Accion::Deshacer);
         assert!(palabras(&m.vista).all(|p| !p.enfasis.cursiva));
         assert!(m.vista.iter().all(|p| p.estilo.espacio));
+    }
+
+    #[test]
+    fn el_salto_se_queda_donde_se_puso() {
+        let mut m = Mesa::nueva(&["Dijo. Pasa mucho.", "Otro."]);
+        let dar = |m: &mut Mesa, estilo| {
+            let ids = vec![m.id("Dijo.")];
+            m.hacer(Accion::DarEstilo { ids, estilo });
+        };
+        dar(&mut m, CambioDeEstilo::Salto(true));
+        dar(&mut m, CambioDeEstilo::Espacio(true));
+        escribir(&mut m, "Dijo.", "Dijo.", &["Dijo.", "Pasa mucho."]);
+        m.hacer(Accion::SepararParrafo { id: m.id("mucho.") });
+        let ver = |m: &Mesa| -> Vec<(bool, bool)> {
+            let estilos = m.vista.iter().map(|p| p.estilo);
+            estilos.map(|e| (e.salto, e.espacio)).collect()
+        };
+        assert_eq!(
+            ver(&m),
+            [(true, true), (false, true), (false, true), (false, false)]
+        );
+        dar(&mut m, CambioDeEstilo::Quitar);
+        assert_eq!(ver(&m)[0], (true, false));
     }
 
     #[test]

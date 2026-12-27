@@ -3,25 +3,30 @@
 //! El texto le llega como datos y no como código, así que nada de lo que diga el libro puede
 //! confundirse con una orden.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use anyhow::{Context, Result, anyhow};
 use image::codecs::jpeg::JpegEncoder;
-use image::{DynamicImage, RgbaImage};
+use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+use image::{DynamicImage, ImageEncoder, RgbImage, RgbaImage};
 use serde::Serialize;
 use typst::diag::{FileError, FileResult, SourceDiagnostic};
-use typst::foundations::{Bytes, Datetime, Duration, Smart};
+use typst::foundations::{Bytes, Datetime, Duration, Label, Selector, Smart, Value};
+use typst::introspection::{Introspector, MetadataElem};
 use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
 use typst::text::{Font, FontBook};
-use typst::utils::LazyHash;
+use typst::utils::{LazyHash, PicoStr};
 use typst::{Library, LibraryExt, World};
-use typst_layout::PagedDocument;
+use typst_layout::{Page, PagedDocument};
 use typst_pdf::PdfOptions;
 use typst_render::RenderOptions;
 
 use crate::edicion::{Edicion, NotasDeCapitulo, Portada};
+use crate::formato::Hoja;
+use crate::parrafos::IdPalabra;
 
 const PLANTILLA: &str = include_str!("libro.typ");
 
@@ -55,18 +60,82 @@ pub fn portada(edicion: &Edicion) -> Result<Vec<u8>> {
         .pages()
         .first()
         .context("La portada salió vacía")?;
+    let mut jpg = Vec::new();
+    JpegEncoder::new_with_quality(&mut jpg, 90)
+        .encode_image(&dibujar(pagina, PIXELES_POR_PUNTO)?)?;
+    Ok(jpg)
+}
+
+fn dibujar(pagina: &Page, pixeles_por_punto: f64) -> Result<RgbImage> {
     let opciones = RenderOptions {
-        pixel_per_pt: PIXELES_POR_PUNTO.into(),
+        pixel_per_pt: pixeles_por_punto.into(),
         ..RenderOptions::default()
     };
     let dibujo = typst_render::render(pagina, &opciones);
-    // La portada es opaca, así que no importa que el color venga multiplicado por la opacidad.
+    // La página es opaca, así que no importa que el color venga multiplicado por la opacidad.
     let imagen = RgbaImage::from_raw(dibujo.width(), dibujo.height(), dibujo.take())
-        .context("La portada salió vacía")?;
-    let mut jpg = Vec::new();
-    JpegEncoder::new_with_quality(&mut jpg, 90)
-        .encode_image(&DynamicImage::ImageRgba8(imagen).into_rgb8())?;
-    Ok(jpg)
+        .context("La página salió vacía")?;
+    Ok(DynamicImage::ImageRgba8(imagen).into_rgb8())
+}
+
+/// El PDF ya compuesto, para verlo página por página antes de guardarlo.
+pub struct VistaPrevia {
+    documento: PagedDocument,
+    /// En qué página empieza cada párrafo, contando desde 1.
+    lugares: HashMap<IdPalabra, usize>,
+}
+
+impl VistaPrevia {
+    /// Más no se distingue en ninguna pantalla, y una página ya ocuparía 30 megas.
+    const ANCHO_MAXIMO: u32 = 2800;
+
+    pub fn componer(edicion: &Edicion) -> Result<Self> {
+        let documento = componer(edicion, false)?;
+        let guia = documento.introspector();
+        let parrafo = Label::new(PicoStr::intern("parrafo")).context("La etiqueta va vacía")?;
+        let lugares = guia
+            .query(&Selector::Label(parrafo))
+            .iter()
+            .filter_map(|marca| {
+                let Value::Int(numero) = marca.to_packed::<MetadataElem>()?.value else {
+                    return None;
+                };
+                let id = IdPalabra::de_numero(numero.try_into().ok()?);
+                Some((id, guia.page(marca.location()?)?.get()))
+            })
+            .collect();
+        Ok(Self { documento, lugares })
+    }
+
+    pub fn paginas(&self) -> usize {
+        self.documento.pages().len()
+    }
+
+    /// En qué página empieza un párrafo, contando desde 1. Una nota o un pie de foto no tienen la
+    /// suya: van con otro.
+    pub fn pagina_de(&self, parrafo: IdPalabra) -> Option<usize> {
+        self.lugares.get(&parrafo).copied()
+    }
+
+    /// Una página en PNG. `numero` cuenta desde 1, y `ancho` va en píxeles.
+    pub fn pagina(&self, numero: usize, ancho: u32) -> Result<Vec<u8>> {
+        let pagina = numero
+            .checked_sub(1)
+            .and_then(|i| self.documento.pages().get(i))
+            .context("Esa página no existe")?;
+        let ancho = ancho.clamp(1, Self::ANCHO_MAXIMO);
+        let imagen = dibujar(pagina, f64::from(ancho) / pagina.frame.width().to_pt())?;
+        let mut png = Vec::new();
+        // Son para verlas un momento: importa más la prisa que el tamaño.
+        PngEncoder::new_with_quality(&mut png, CompressionType::Fast, FilterType::Adaptive)
+            .write_image(
+                &imagen,
+                imagen.width(),
+                imagen.height(),
+                image::ExtendedColorType::Rgb8,
+            )?;
+        Ok(png)
+    }
 }
 
 fn componer(edicion: &Edicion, solo_portada: bool) -> Result<PagedDocument> {
@@ -87,7 +156,17 @@ struct Datos<'a> {
     #[serde(flatten)]
     edicion: &'a Edicion,
     notas: Vec<NotasDeCapitulo<'a>>,
+    diseno: Diseno,
     solo_portada: bool,
+}
+
+/// Lo que se eligió, en las medidas de Typst.
+#[derive(Serialize)]
+struct Diseno {
+    ancho: f32,
+    alto: f32,
+    letra: &'static str,
+    entre_renglones: f32,
 }
 
 /// Lo que Typst puede ver: la plantilla, el libro y sus imágenes. Nada más del disco.
@@ -104,6 +183,14 @@ impl Taller {
     fn nuevo(edicion: &Edicion, solo_portada: bool) -> Result<Self> {
         let ruta = VirtualPath::new("libro.typ").map_err(|e| anyhow!("{e:?}"))?;
         let id = RootedPath::new(VirtualRoot::Project, ruta).intern();
+        let ajustes = &edicion.ajustes;
+        // Sola, la portada es para un EPUB, donde el tamaño de la página no existe.
+        let hoja = if solo_portada {
+            Hoja::default()
+        } else {
+            ajustes.hoja
+        };
+        let (ancho, alto) = hoja.medidas();
         Ok(Self {
             biblioteca: LazyHash::new(<Library as LibraryExt>::default()),
             letras: LazyHash::new(FontBook::from_fonts(LETRAS.iter())),
@@ -111,6 +198,12 @@ impl Taller {
             datos: Bytes::new(serde_json::to_vec(&Datos {
                 edicion,
                 notas: edicion.notas_al_final(),
+                diseno: Diseno {
+                    ancho,
+                    alto,
+                    letra: ajustes.letra.nombre(),
+                    entre_renglones: ajustes.interlineado.espacio(),
+                },
                 solo_portada,
             })?),
             portada: match &edicion.portada {
@@ -169,9 +262,14 @@ impl World for Taller {
 
 #[cfg(test)]
 mod pruebas {
+    use typst::layout::{Frame, FrameItem};
+
     use super::*;
     use crate::edicion::{Capitulo, Letras, Nota, Pieza, Trozo};
-    use crate::formato::{AjustesDeExportar, Alineacion, Enfasis, Estilo, Margenes, Sangria};
+    use crate::formato::{
+        AjustesDeExportar, Alineacion, Enfasis, Estilo, Interlineado, Letra, Margenes, Sangria,
+        Separacion,
+    };
 
     fn letras(texto: &str) -> Letras {
         Letras {
@@ -219,7 +317,7 @@ mod pruebas {
                     alineacion: Some(alineacion),
                     sangria: Some(sangria),
                     espacio: true,
-                    ancho: None,
+                    ..Estilo::default()
                 }));
             }
         }
@@ -238,6 +336,7 @@ mod pruebas {
                 nombre: "Uno".to_string(),
                 titulo: vec![vec![Trozo::Texto(letras("Uno"))]],
                 alineacion: Some(Alineacion::Izquierda),
+                parrafos: (1..).map(IdPalabra::de_numero).take(piezas.len()).collect(),
                 piezas,
             }],
             imagenes: Vec::new(),
@@ -245,39 +344,162 @@ mod pruebas {
         }
     }
 
-    #[test]
-    fn compone_todos_los_estilos() {
-        let paginas = |notas_al_final| {
-            let ajustes = AjustesDeExportar {
-                notas_al_final,
-                ..AjustesDeExportar::default()
-            };
-            let edicion = libro(ajustes);
-            componer(&edicion, false).unwrap().pages().len()
-        };
-        // Al final, las notas van en su propia página.
-        assert_eq!(paginas(true), paginas(false) + 1);
+    fn paginas(edicion: &Edicion) -> usize {
+        componer(edicion, false).unwrap().pages().len()
+    }
+
+    fn parrafo_largo() -> Pieza {
+        Pieza::Parrafo {
+            trozos: vec![Trozo::Texto(letras(&"palabra ".repeat(3000)))],
+            estilo: Estilo::default(),
+        }
     }
 
     #[test]
-    fn los_margenes_cambian_cuanto_cabe() {
-        let paginas = |margen: f32| {
-            let mut edicion = libro(AjustesDeExportar {
-                margenes: Margenes {
-                    interior: margen,
-                    exterior: margen,
-                    superior: margen,
-                    inferior: margen,
-                },
+    fn compone_todos_los_estilos() {
+        let con = |notas_al_final| {
+            paginas(&libro(AjustesDeExportar {
+                notas_al_final,
                 ..AjustesDeExportar::default()
-            });
-            let largo = Pieza::Parrafo {
-                trozos: vec![Trozo::Texto(letras(&"palabra ".repeat(3000)))],
-                estilo: Estilo::default(),
-            };
-            edicion.capitulos[0].piezas.push(largo);
-            componer(&edicion, false).unwrap().pages().len()
+            }))
         };
-        assert!(paginas(45.0) > paginas(10.0) * 2);
+        // Al final, las notas van en su propia página.
+        assert_eq!(con(true), con(false) + 1);
+    }
+
+    #[test]
+    fn el_diseno_cambia_cuanto_cabe() {
+        let con = |ajustes: AjustesDeExportar| {
+            let mut edicion = libro(ajustes);
+            edicion.capitulos[0].piezas.push(parrafo_largo());
+            paginas(&edicion)
+        };
+        let normal = AjustesDeExportar::default();
+        let margen = |margen: f32| Margenes {
+            interior: margen,
+            exterior: margen,
+            superior: margen,
+            inferior: margen,
+        };
+        let margenes = |m| {
+            con(AjustesDeExportar {
+                margenes: margen(m),
+                ..normal
+            })
+        };
+        assert!(margenes(45.0) > margenes(10.0) * 2);
+        let tamano = |tamano| con(AjustesDeExportar { tamano, ..normal });
+        assert!(tamano(18.0) > tamano(10.5) * 2);
+        let entre = |interlineado| {
+            con(AjustesDeExportar {
+                interlineado,
+                ..normal
+            })
+        };
+        assert!(entre(Interlineado::Doble) > entre(Interlineado::Compacto));
+        let hoja = |hoja| con(AjustesDeExportar { hoja, ..normal });
+        assert!(hoja(Hoja::Libro) > hoja(Hoja::Carta));
+    }
+
+    /// Typst no avisa si le falta una letra: pone otra.
+    #[test]
+    fn trae_todas_las_letras() {
+        let libro_de_letras = FontBook::from_fonts(LETRAS.iter());
+        for letra in [Letra::Libertinus, Letra::ComputerModern] {
+            let nombre = letra.nombre().to_lowercase();
+            assert!(libro_de_letras.contains_family(&nombre), "{nombre}");
+        }
+    }
+
+    #[test]
+    fn compone_con_todo_al_reves() {
+        let ajustes = AjustesDeExportar {
+            letra: Letra::ComputerModern,
+            separacion: Separacion::Espacio,
+            justificar: false,
+            guiones: false,
+            numeros_de_pagina: false,
+            encabezados: false,
+            indice: false,
+            capitulos_a_la_derecha: true,
+            ..AjustesDeExportar::default()
+        };
+        let mut edicion = libro(ajustes);
+        for nombre in ["Dos", "Tres"] {
+            edicion.capitulos.push(Capitulo {
+                nombre: nombre.to_string(),
+                titulo: vec![vec![Trozo::Texto(letras(nombre))]],
+                piezas: vec![parrafo_largo()],
+                ..Capitulo::default()
+            });
+        }
+        let vista = VistaPrevia::componer(&edicion).unwrap();
+        let segundo = componer(&edicion, false).unwrap();
+        let guia = segundo.introspector();
+        let capitulo = Label::new(PicoStr::intern("capitulo")).unwrap();
+        let empiezan = guia.query(&Selector::Label(capitulo));
+        // Los tres, y el de las notas.
+        assert_eq!(empiezan.len(), 4);
+        for marca in &empiezan {
+            let pagina = guia.page(marca.location().unwrap()).unwrap().get();
+            assert_eq!(pagina % 2, 1, "un capítulo empieza en la página {pagina}");
+        }
+        assert_eq!(vista.paginas(), segundo.pages().len());
+    }
+
+    /// Si no se ve nada en ella.
+    fn vacia(marco: &Frame) -> bool {
+        marco.items().all(|(_, pieza)| match pieza {
+            FrameItem::Group(grupo) => vacia(&grupo.frame),
+            FrameItem::Tag(_) | FrameItem::Link(..) => true,
+            _ => false,
+        })
+    }
+
+    #[test]
+    fn la_pagina_que_queda_en_blanco_va_limpia() {
+        let mut edicion = libro(AjustesDeExportar {
+            capitulos_a_la_derecha: true,
+            indice: false,
+            ..AjustesDeExportar::default()
+        });
+        edicion.capitulos[0].piezas.clear();
+        edicion.capitulos.push(Capitulo {
+            nombre: "Dos".to_string(),
+            titulo: vec![vec![Trozo::Texto(letras("Dos"))]],
+            ..Capitulo::default()
+        });
+        let documento = componer(&edicion, false).unwrap();
+        let vacias: Vec<bool> = documento.pages().iter().map(|p| vacia(&p.frame)).collect();
+        // La portada, una en blanco, el primero, otra en blanco y el segundo.
+        assert_eq!(vacias, [false, true, false, true, false]);
+    }
+
+    #[test]
+    fn el_salto_empieza_otra_pagina() {
+        let id = IdPalabra::de_numero;
+        let mut edicion = libro(AjustesDeExportar::default());
+        let antes = VistaPrevia::componer(&edicion).unwrap();
+        assert_eq!(antes.pagina_de(id(1)), Some(2));
+        assert_eq!(antes.pagina_de(id(2)), Some(2));
+        let Pieza::Parrafo { estilo, .. } = &mut edicion.capitulos[0].piezas[1] else {
+            unreachable!()
+        };
+        estilo.salto = true;
+        let despues = VistaPrevia::componer(&edicion).unwrap();
+        assert_eq!(despues.pagina_de(id(1)), Some(2));
+        assert_eq!(despues.pagina_de(id(2)), Some(3));
+        assert_eq!(despues.pagina_de(id(999)), None);
+    }
+
+    #[test]
+    fn dibuja_una_pagina_del_ancho_que_se_pide() {
+        let vista = VistaPrevia::componer(&libro(AjustesDeExportar::default())).unwrap();
+        let png = vista.pagina(2, 700).unwrap();
+        let imagen = image::load_from_memory(&png).unwrap().into_rgb8();
+        assert_eq!(imagen.dimensions(), (700, 1050));
+        assert_eq!(imagen.get_pixel(0, 0).0, [255; 3]);
+        assert!(vista.pagina(0, 700).is_err());
+        assert!(vista.pagina(vista.paginas() + 1, 700).is_err());
     }
 }

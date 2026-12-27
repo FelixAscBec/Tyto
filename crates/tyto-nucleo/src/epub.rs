@@ -400,7 +400,8 @@ fn clase(estilo: &Estilo) -> String {
         Sangria::Bloque => "bloque",
     });
     let espacio = estilo.espacio.then_some("espacio");
-    let clases: Vec<&str> = [alineacion, sangria, espacio]
+    let salto = estilo.salto.then_some("salto");
+    let clases: Vec<&str> = [alineacion, sangria, espacio, salto]
         .into_iter()
         .flatten()
         .collect();
@@ -750,6 +751,7 @@ mod pruebas {
             alineacion: Some(Alineacion::Derecha),
             sangria: None,
             espacio: true,
+            salto: true,
             ancho: None,
         };
         let titulo = Trozo::Texto(Letras {
@@ -767,7 +769,7 @@ mod pruebas {
             ..Capitulo::default()
         }]));
         assert!(leer(&mut zip, "EPUB/capitulo-001.xhtml").contains(
-            r#"<p class="derecha espacio">Leyó <strong><em>Noches &amp; días</em></strong></p>"#
+            r#"<p class="derecha espacio salto">Leyó <strong><em>Noches &amp; días</em></strong></p>"#
         ));
     }
 

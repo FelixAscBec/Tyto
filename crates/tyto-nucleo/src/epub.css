@@ -79,6 +79,12 @@ p.espacio {
   margin-top: 1.4em;
 }
 
+/* Los lectores más viejos solo entienden la primera. */
+.salto {
+  page-break-before: always;
+  break-before: page;
+}
+
 .llamada {
   font-size: 0.7em;
   line-height: 0;

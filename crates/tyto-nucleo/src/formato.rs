@@ -1,4 +1,4 @@
-//! El aspecto que le da al texto quien revisa: cursivas, alineación, sangría y márgenes.
+//! El aspecto del libro: cómo va cada párrafo y cómo es la página del PDF.
 //!
 //! Lo que no se toca queda en su valor de fábrica, y entonces decide el diseño del libro.
 
@@ -39,6 +39,8 @@ pub struct Estilo {
     pub sangria: Option<Sangria>,
     /// Un renglón en blanco antes.
     pub espacio: bool,
+    /// Empieza en una página nueva.
+    pub salto: bool,
     /// Qué parte del ancho del texto ocupa una imagen, de 10 a 100. Si no se dice, la de la foto.
     pub ancho: Option<u8>,
 }
@@ -50,8 +52,9 @@ pub enum CambioDeEstilo {
     Alineacion(Option<Alineacion>),
     Sangria(Option<Sangria>),
     Espacio(bool),
+    Salto(bool),
     Ancho(Option<u8>),
-    /// Vuelve al diseño del libro.
+    /// Vuelve al diseño del libro. Un salto de página no es aspecto: se queda.
     Quitar,
 }
 
@@ -61,8 +64,22 @@ impl Estilo {
             CambioDeEstilo::Alineacion(alineacion) => self.alineacion = alineacion,
             CambioDeEstilo::Sangria(sangria) => self.sangria = sangria,
             CambioDeEstilo::Espacio(espacio) => self.espacio = espacio,
+            CambioDeEstilo::Salto(salto) => self.salto = salto,
             CambioDeEstilo::Ancho(ancho) => self.ancho = ancho.map(|a| a.clamp(10, 100)),
-            CambioDeEstilo::Quitar => *self = Self::default(),
+            CambioDeEstilo::Quitar => {
+                *self = Self {
+                    salto: self.salto,
+                    ..Self::default()
+                }
+            }
+        }
+    }
+
+    /// El de la segunda mitad de un párrafo que se corta: el salto se queda con la primera.
+    pub fn del_corte(self) -> Self {
+        Self {
+            salto: false,
+            ..self
         }
     }
 }
@@ -94,7 +111,7 @@ impl Margenes {
     const MINIMO: f32 = 10.0;
     const MAXIMO: f32 = 45.0;
 
-    pub fn dentro_de_lo_posible(self) -> Self {
+    fn dentro_de_lo_posible(self) -> Self {
         let de_fabrica = Self::default();
         let ajustar = |margen: f32, normal: f32| match margen.is_finite() {
             true => margen.clamp(Self::MINIMO, Self::MAXIMO),
@@ -109,20 +126,147 @@ impl Margenes {
     }
 }
 
-/// Lo que se elige al exportar. Cada libro recuerda lo último que se eligió.
+/// El tamaño de la página del PDF.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Hoja {
+    /// El de muchas novelas.
+    #[default]
+    Libro,
+    A5,
+    MediaCarta,
+    SeisPorNueve,
+    A4,
+    Carta,
+}
+
+impl Hoja {
+    /// Ancho y alto, en milímetros.
+    pub fn medidas(self) -> (f32, f32) {
+        match self {
+            Self::Libro => (140.0, 210.0),
+            Self::A5 => (148.0, 210.0),
+            Self::MediaCarta => (139.7, 215.9),
+            Self::SeisPorNueve => (152.4, 228.6),
+            Self::A4 => (210.0, 297.0),
+            Self::Carta => (215.9, 279.4),
+        }
+    }
+}
+
+/// Las que Tyto trae, para que el libro salga igual en cualquier computadora.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Letra {
+    #[default]
+    Libertinus,
+    ComputerModern,
+}
+
+impl Letra {
+    /// Como la conoce Typst.
+    pub fn nombre(self) -> &'static str {
+        match self {
+            Self::Libertinus => "Libertinus Serif",
+            Self::ComputerModern => "New Computer Modern",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Interlineado {
+    Compacto,
+    #[default]
+    Normal,
+    Amplio,
+    Doble,
+}
+
+impl Interlineado {
+    /// Lo que queda libre entre dos renglones, según el tamaño de la letra.
+    pub fn espacio(self) -> f32 {
+        match self {
+            Self::Compacto => 0.5,
+            Self::Normal => 0.62,
+            Self::Amplio => 0.85,
+            Self::Doble => 1.3,
+        }
+    }
+}
+
+/// Cómo se nota dónde empieza cada párrafo.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Separacion {
+    #[default]
+    Sangria,
+    Espacio,
+}
+
+/// Lo que se elige al exportar. Hay unos ajustes para todos los libros, y cada libro puede cambiar
+/// los suyos.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AjustesDeExportar {
     /// Todas las notas juntas al final del libro, y no al pie de cada página.
     pub notas_al_final: bool,
+    /// Si la portada es la foto de la primera página. Si no se dice, decide Tyto.
+    pub cubierta: Option<bool>,
+
+    // Lo demás es solo del PDF. En un EPUB lo decide quien lee.
+    pub hoja: Hoja,
     pub margenes: Margenes,
+    pub letra: Letra,
+    /// El tamaño de la letra, en puntos.
+    pub tamano: f32,
+    pub interlineado: Interlineado,
+    pub separacion: Separacion,
+    /// Los dos lados del texto, parejos.
+    pub justificar: bool,
+    /// Parte las palabras al final del renglón.
+    pub guiones: bool,
+    pub numeros_de_pagina: bool,
+    /// El título del libro y el del capítulo, arriba de cada página.
+    pub encabezados: bool,
+    pub indice: bool,
+    /// Cada capítulo empieza en una página derecha, aunque la anterior quede en blanco.
+    pub capitulos_a_la_derecha: bool,
 }
 
 impl Default for AjustesDeExportar {
     fn default() -> Self {
         Self {
             notas_al_final: true,
+            cubierta: None,
+            hoja: Hoja::default(),
             margenes: Margenes::default(),
+            letra: Letra::default(),
+            tamano: Self::TAMANO,
+            interlineado: Interlineado::default(),
+            separacion: Separacion::default(),
+            justificar: true,
+            guiones: true,
+            numeros_de_pagina: true,
+            encabezados: true,
+            indice: true,
+            capitulos_a_la_derecha: false,
+        }
+    }
+}
+
+impl AjustesDeExportar {
+    const TAMANO: f32 = 10.5;
+
+    /// Con cualquier medida que llegue, el libro se puede componer.
+    pub fn dentro_de_lo_posible(self) -> Self {
+        Self {
+            margenes: self.margenes.dentro_de_lo_posible(),
+            tamano: match self.tamano.is_finite() {
+                true => self.tamano.clamp(8.0, 18.0),
+                false => Self::TAMANO,
+            },
+            ..self
         }
     }
 }

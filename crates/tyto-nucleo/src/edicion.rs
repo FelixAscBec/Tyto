@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::disposicion::{Tipo, es_cifra};
 use crate::dudas::sin_puntuacion;
 use crate::formato::{AjustesDeExportar, Alineacion, Enfasis, Estilo};
-use crate::parrafos::cifra;
+use crate::parrafos::{IdPalabra, cifra};
 use crate::revision::{PalabraRevisada, ParrafoRevisado};
 
 /// Una portada fotografiada tiene título, autor y poco más.
@@ -51,6 +51,9 @@ pub struct Capitulo {
     #[serde(default)]
     pub alineacion: Option<Alineacion>,
     pub piezas: Vec<Pieza>,
+    /// De qué párrafo sale cada pieza, para encontrarlo en el libro terminado.
+    #[serde(default)]
+    pub parrafos: Vec<IdPalabra>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -144,6 +147,11 @@ impl Edicion {
 }
 
 impl Capitulo {
+    fn poner(&mut self, parrafo: IdPalabra, pieza: Pieza) {
+        self.parrafos.push(parrafo);
+        self.piezas.push(pieza);
+    }
+
     fn notas(&self) -> Vec<NotaAlFinal<'_>> {
         fn llamadas(trozos: &[Trozo]) -> Vec<NotaAlFinal<'_>> {
             let notas = trozos.iter().filter_map(|trozo| match trozo {
@@ -287,21 +295,21 @@ pub fn armar(
     let mut capitulos = vec![Capitulo::default()];
     let mut imagenes = Vec::new();
     // Un pie de foto puede ir antes o después de su imagen.
-    let mut pie_suelto: Option<(Vec<Trozo>, Estilo)> = None;
+    let mut pie_suelto: Option<(IdPalabra, Vec<Trozo>, Estilo)> = None;
     for (i, parrafo) in vista.iter().enumerate() {
         let ultimo = capitulos.len() - 1;
         let estilo = parrafo.estilo;
         if parrafo.tipo != Tipo::Imagen
-            && let Some((trozos, estilo)) = pie_suelto.take()
+            && let Some((id, trozos, estilo)) = pie_suelto.take()
         {
-            capitulos[ultimo]
-                .piezas
-                .push(Pieza::Parrafo { trozos, estilo });
+            capitulos[ultimo].poner(id, Pieza::Parrafo { trozos, estilo });
         }
         match parrafo.tipo {
             Tipo::Titulo => {
                 let titulo = notas.poner(i, parrafo);
-                if capitulos[ultimo].piezas.is_empty() {
+                // Con un salto en medio, dos títulos seguidos no son uno: «Primera parte» va sola.
+                let otra_pagina = estilo.salto && !capitulos[ultimo].titulo.is_empty();
+                if capitulos[ultimo].piezas.is_empty() && !otra_pagina {
                     capitulos[ultimo].titulo.push(titulo);
                     let primera = capitulos[ultimo].alineacion;
                     capitulos[ultimo].alineacion = primera.or(estilo.alineacion);
@@ -315,17 +323,21 @@ pub fn armar(
             }
             Tipo::Subtitulo | Tipo::Apartado | Tipo::Subapartado => {
                 let trozos = notas.poner(i, parrafo);
-                capitulos[ultimo].piezas.push(Pieza::Subtitulo {
-                    nivel: parrafo.tipo.nivel().unwrap_or(2),
+                let nivel = parrafo.tipo.nivel().unwrap_or(2);
+                let subtitulo = Pieza::Subtitulo {
+                    nivel,
                     trozos,
                     estilo,
-                });
+                };
+                capitulos[ultimo].poner(parrafo.id, subtitulo);
             }
             Tipo::PieDeFoto => {
                 let trozos = notas.poner(i, parrafo);
                 match capitulos[ultimo].piezas.last_mut() {
-                    Some(Pieza::Figura { pie, .. }) if pie.is_empty() => *pie = trozos,
-                    _ => pie_suelto = Some((trozos, estilo)),
+                    Some(Pieza::Figura { pie, .. }) if pie.is_empty() && !estilo.salto => {
+                        *pie = trozos;
+                    }
+                    _ => pie_suelto = Some((parrafo.id, trozos, estilo)),
                 }
             }
             Tipo::Imagen | Tipo::Tabla | Tipo::Formula => {
@@ -334,7 +346,11 @@ pub fn armar(
                 let hoja = ancho_de_la_hoja(parrafo.lugar.pagina);
                 let de_la_foto = (ancho / (hoja * PARTE_CON_TEXTO)).clamp(0.1, 1.0);
                 let Archivo { ruta, proporcion } = imagen(parrafo);
-                capitulos[ultimo].piezas.push(Pieza::Figura {
+                let (pie, salto) = match pie_suelto.take() {
+                    Some((_, pie, del_pie)) => (pie, del_pie.salto),
+                    None => (Vec::new(), false),
+                };
+                let figura = Pieza::Figura {
                     imagen: imagenes.len(),
                     descripcion: match parrafo.texto() {
                         vacia if vacia.is_empty() => sin_describir(parrafo.tipo).to_string(),
@@ -342,26 +358,29 @@ pub fn armar(
                     },
                     ancho: estilo.ancho.map_or(de_la_foto, |a| f32::from(a) / 100.0),
                     proporcion: proporcion.unwrap_or(alto / ancho),
-                    pie: pie_suelto.take().unwrap_or_default().0,
-                    estilo,
-                });
+                    pie,
+                    estilo: Estilo {
+                        salto: salto || estilo.salto,
+                        ..estilo
+                    },
+                };
+                capitulos[ultimo].poner(parrafo.id, figura);
                 imagenes.push(ruta);
             }
             Tipo::Nota => {
                 if let Some(nota) = notas.suelta(i) {
-                    capitulos[ultimo].piezas.push(Pieza::NotaSuelta { nota });
+                    capitulos[ultimo].poner(parrafo.id, Pieza::NotaSuelta { nota });
                 }
             }
             // Lo demás es de la página y nunca llega hasta aquí.
             _ => {
                 let trozos = notas.poner(i, parrafo);
-                let parrafo = Pieza::Parrafo { trozos, estilo };
-                capitulos[ultimo].piezas.push(parrafo);
+                capitulos[ultimo].poner(parrafo.id, Pieza::Parrafo { trozos, estilo });
             }
         }
     }
-    if let (Some((trozos, estilo)), Some(ultimo)) = (pie_suelto, capitulos.last_mut()) {
-        ultimo.piezas.push(Pieza::Parrafo { trozos, estilo });
+    if let (Some((id, trozos, estilo)), Some(ultimo)) = (pie_suelto, capitulos.last_mut()) {
+        ultimo.poner(id, Pieza::Parrafo { trozos, estilo });
     }
     capitulos.retain(|c| !c.titulo.is_empty() || !c.piezas.is_empty());
     let mut numero = 0;
@@ -784,6 +803,35 @@ mod pruebas {
         let nombres: Vec<String> = capitulos.iter().map(|c| c.nombre.clone()).collect();
         assert_eq!(nombres, ["", "CAPÍTULO I. El relojero", "Epílogo"]);
         assert_eq!(capitulos[1].piezas.len(), 2);
+    }
+
+    #[test]
+    fn un_salto_separa_dos_titulos_seguidos() {
+        let mut vista =
+            crate::revision::pruebas::revisado(&["Primera parte", "Capítulo uno", "Pasa."]);
+        vista[0].tipo = Tipo::Titulo;
+        vista[1].tipo = Tipo::Titulo;
+        let nombres = |vista: &[ParrafoRevisado]| -> Vec<String> {
+            let (capitulos, _) = armar(vista, &Portada::Letras, |_| 1000.0, |_| de_la_pagina(0));
+            capitulos.into_iter().map(|c| c.nombre).collect()
+        };
+        assert_eq!(nombres(&vista), ["Primera parte. Capítulo uno"]);
+        vista[1].estilo.salto = true;
+        assert_eq!(nombres(&vista), ["Primera parte", "Capítulo uno"]);
+    }
+
+    #[test]
+    fn el_salto_de_un_pie_es_el_de_su_imagen() {
+        let mut vista = crate::revision::pruebas::revisado(&["La plaza.", "Pasa."]);
+        vista[0].tipo = Tipo::PieDeFoto;
+        vista[0].estilo.salto = true;
+        vista[1].tipo = Tipo::Imagen;
+        let (capitulos, _) = armar(&vista, &Portada::Letras, |_| 1000.0, |_| de_la_pagina(0));
+        assert!(matches!(
+            capitulos[0].piezas[..],
+            [Pieza::Figura { estilo, .. }] if estilo.salto
+        ));
+        assert_eq!(capitulos[0].parrafos, [vista[1].id]);
     }
 
     #[test]

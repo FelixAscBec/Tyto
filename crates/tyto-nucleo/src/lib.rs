@@ -6,6 +6,7 @@
 
 pub mod biblioteca;
 pub mod busqueda;
+pub mod configuracion;
 pub mod disposicion;
 pub mod dudas;
 pub mod edicion;

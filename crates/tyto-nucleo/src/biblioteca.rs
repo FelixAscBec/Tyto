@@ -15,7 +15,9 @@ use flate2::read::DeflateDecoder;
 use flate2::write::DeflateEncoder;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
+use crate::configuracion::Configuracion;
 use crate::disposicion::{Bloque, Tipo};
 use crate::formato::{AjustesDeExportar, Enfasis, Estilo};
 use crate::libro::PaginaLeida;
@@ -25,7 +27,7 @@ use crate::revision::{Correccion, Guardable, Revision};
 
 /// Lo que hizo cada versión con las tablas. Una biblioteca nueva pasa por todas, y a una vieja le
 /// faltan solo las últimas: una versión publicada no se cambia, se agrega otra.
-const VERSIONES: [&str; 3] = [
+const VERSIONES: [&str; 4] = [
     "
     CREATE TABLE libro (
         -- AUTOINCREMENT: un número borrado no se repite, y su carpeta tampoco.
@@ -95,6 +97,14 @@ const VERSIONES: [&str; 3] = [
     ALTER TABLE libro ADD COLUMN orden TEXT;
     -- Lo que se eligió la última vez que se exportó, en JSON.
     ALTER TABLE libro ADD COLUMN exportar TEXT;
+    ",
+    "
+    -- Lo que se elige una vez para toda la app, en JSON. Tiene una sola fila.
+    -- Desde aquí, `libro.exportar` guarda solo lo que ese libro cambia.
+    CREATE TABLE configuracion (
+        fila INTEGER PRIMARY KEY CHECK (fila = 1),
+        valor TEXT NOT NULL
+    );
     ",
 ];
 
@@ -582,28 +592,61 @@ impl Biblioteca {
         Ok(())
     }
 
-    /// Lo que se eligió la última vez que se exportó este libro.
+    pub fn configuracion(&self) -> Result<Configuracion> {
+        let guardada: Option<String> = self
+            .base
+            .query_row("SELECT valor FROM configuracion", [], |f| f.get(0))
+            .optional()?;
+        // Perder lo que se eligió no es motivo para no abrir la app.
+        Ok(guardada
+            .and_then(|valor| serde_json::from_str(&valor).ok())
+            .unwrap_or_default())
+    }
+
+    /// La guarda con sus medidas dentro de lo posible, y la devuelve como quedó.
+    pub fn guardar_configuracion(&self, nueva: Configuracion) -> Result<Configuracion> {
+        let nueva = nueva.dentro_de_lo_posible();
+        self.base.execute(
+            "INSERT OR REPLACE INTO configuracion VALUES (1, ?1)",
+            [serde_json::to_string(&nueva)?],
+        )?;
+        Ok(nueva)
+    }
+
+    /// Cómo sale este libro: como todos, salvo en lo que se le cambió.
     pub fn ajustes_de_exportar(&self, id: IdLibro) -> Result<AjustesDeExportar> {
-        let guardados: Option<String> = self
+        let propios: Option<String> = self
             .base
             .query_row("SELECT exportar FROM libro WHERE id = ?1", [id.0], |f| {
                 f.get(0)
             })
             .optional()?
             .context("Ese libro ya no está en la biblioteca")?;
-        Ok(guardados
+        let generales = self.configuracion()?.exportar;
+        let propios: Map<String, Value> = propios
             .and_then(|ajustes| serde_json::from_str(&ajustes).ok())
-            .unwrap_or_default())
+            .unwrap_or_default();
+        let mut todos = en_partes(&generales)?;
+        todos.extend(propios);
+        Ok(serde_json::from_value(Value::Object(todos)).unwrap_or(generales))
     }
 
+    /// Guarda solo en qué se distingue de los demás libros. Así, lo que no se le cambió sigue a la
+    /// configuración aunque esta cambie después.
     pub fn guardar_ajustes_de_exportar(
         &self,
         id: IdLibro,
         ajustes: &AjustesDeExportar,
     ) -> Result<()> {
+        let generales = en_partes(&self.configuracion()?.exportar)?;
+        let mut propios = en_partes(ajustes)?;
+        propios.retain(|nombre, valor| generales.get(nombre) != Some(valor));
+        let propios = (!propios.is_empty())
+            .then(|| serde_json::to_string(&propios))
+            .transpose()?;
         self.base.execute(
             "UPDATE libro SET exportar = ?2 WHERE id = ?1",
-            params![id.0, serde_json::to_string(ajustes)?],
+            params![id.0, propios],
         )?;
         Ok(())
     }
@@ -680,6 +723,14 @@ fn copiar_fotos(copia: &Copia<'_>, carpeta: &Path, fotos: &[PathBuf]) -> Result<
         )?;
     }
     Ok(())
+}
+
+/// Cada ajuste con su nombre, para compararlos uno por uno.
+fn en_partes(ajustes: &AjustesDeExportar) -> Result<Map<String, Value>> {
+    match serde_json::to_value(ajustes)? {
+        Value::Object(partes) => Ok(partes),
+        _ => bail!("Los ajustes de exportar no tienen nombre"),
+    }
 }
 
 /// «noches_blancas.pdf» se llama «noches blancas» hasta que alguien le ponga su título.
@@ -916,16 +967,69 @@ mod pruebas {
     }
 
     #[test]
-    fn recuerda_como_se_exporto() {
+    fn cada_libro_recuerda_solo_lo_que_se_le_cambio() {
         let t = Temporal::nueva("exportar");
         let mut b = t.biblioteca();
         let id = b.crear_de_fotos("Prueba", &[t.foto("1.png")]).unwrap();
         let mut ajustes = b.ajustes_de_exportar(id).unwrap();
         assert_eq!(ajustes, AjustesDeExportar::default());
-        ajustes.margenes.interior = 25.0;
-        ajustes.notas_al_final = false;
+        ajustes.margenes.interior = 25.3;
+        ajustes.cubierta = Some(false);
         b.guardar_ajustes_de_exportar(id, &ajustes).unwrap();
         assert_eq!(t.biblioteca().ajustes_de_exportar(id).unwrap(), ajustes);
+
+        // Lo que no se le cambió sigue a la configuración.
+        let mut general = b.configuracion().unwrap();
+        general.exportar.tamano = 12.0;
+        general.exportar.margenes.interior = 30.0;
+        b.guardar_configuracion(general).unwrap();
+        let esperados = AjustesDeExportar {
+            tamano: 12.0,
+            ..ajustes
+        };
+        assert_eq!(b.ajustes_de_exportar(id).unwrap(), esperados);
+
+        // Y si vuelve a ser como todos, la sigue en todo.
+        b.guardar_ajustes_de_exportar(id, &general.exportar)
+            .unwrap();
+        general.exportar.margenes.interior = 15.0;
+        b.guardar_configuracion(general).unwrap();
+        assert_eq!(b.ajustes_de_exportar(id).unwrap(), general.exportar);
+    }
+
+    #[test]
+    fn guarda_la_configuracion_con_medidas_posibles() {
+        let t = Temporal::nueva("configuracion");
+        let b = t.biblioteca();
+        assert_eq!(b.configuracion().unwrap(), Configuracion::default());
+        let mut nueva = Configuracion {
+            letra: 200,
+            leer_al_agregar: false,
+            ..Configuracion::default()
+        };
+        nueva.exportar.tamano = f32::INFINITY;
+        nueva.exportar.margenes.superior = 1.0;
+        nueva.exportar.cubierta = Some(true);
+        let guardada = b.guardar_configuracion(nueva).unwrap();
+        assert_eq!((guardada.letra, guardada.exportar.tamano), (32, 10.5));
+        assert_eq!(guardada.exportar.margenes.superior, 10.0);
+        assert_eq!(guardada.exportar.cubierta, None);
+        assert_eq!(t.biblioteca().configuracion().unwrap(), guardada);
+    }
+
+    /// Una biblioteca de la versión anterior guardaba todos los ajustes del libro, no solo los suyos.
+    #[test]
+    fn entiende_los_ajustes_de_antes() {
+        let t = Temporal::nueva("ajustes-de-antes");
+        let mut b = t.biblioteca();
+        let id = b.crear_de_fotos("Prueba", &[t.foto("1.png")]).unwrap();
+        let antes = r#"{"notas_al_final":false,"margenes":{"interior":25.0,"exterior":15.0,"superior":20.0,"inferior":20.0}}"#;
+        b.base
+            .execute("UPDATE libro SET exportar = ?1", [antes])
+            .unwrap();
+        let ajustes = b.ajustes_de_exportar(id).unwrap();
+        assert!(!ajustes.notas_al_final && ajustes.indice);
+        assert_eq!(ajustes.margenes.interior, 25.0);
     }
 
     #[test]

@@ -291,6 +291,12 @@ export function alElegir(elegir: (id: number) => void) {
   }
 }
 
+/** La palabra en la que va quien lee. */
+export function dondeVa(): number | null {
+  const palabra = alaVista();
+  return palabra ? Number(palabra.dataset.id) : null;
+}
+
 /** Llama a `avisar` con la palabra en la que va quien lee, cada vez que se mueve por el texto. */
 export function alMoverse(avisar: (id: number) => void) {
   let espera: number | undefined;
@@ -502,6 +508,7 @@ function crearParrafo({ tipo, estilo, palabras: contenido, recorte }: Parrafo): 
     estilo.alineacion ?? "",
     estilo.sangria ? `sangria-${estilo.sangria}` : "",
     estilo.espacio ? "espacio" : "",
+    estilo.salto ? "salto" : "",
   ];
   const className = clases.filter((clase) => clase !== "").join(" ");
   if (recorte && primera) {

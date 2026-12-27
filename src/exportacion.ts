@@ -1,8 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
+import { crearDiseno, iguales } from "./diseno";
 import { buscar, crear } from "./dom";
+import * as editor from "./editor";
 import * as revision from "./revision";
-import type { Ajustes, Ficha, Margenes, Resumen } from "./tipos";
+import type { Ajustes, Diseno, Ficha, Formato, Resumen } from "./tipos";
+import * as vista from "./vista";
 
 const ventana = buscar<HTMLDialogElement>("exportacion");
 const formulario = ventana.querySelector("form") as HTMLFormElement;
@@ -13,51 +16,47 @@ const capitulos = buscar("capitulos");
 const avisos = buscar("avisos");
 const resultado = buscar("resultado");
 const guardar = buscar<HTMLButtonElement>("guardar-libro");
+const verVista = buscar<HTMLButtonElement>("vista-al-exportar");
 const revisar = buscar<HTMLButtonElement>("revisar-dudas");
 const mostrar = buscar<HTMLButtonElement>("mostrar-archivo");
-const deLosMargenes = buscar<HTMLFieldSetElement>("margenes");
+const delPdf = buscar<HTMLFieldSetElement>("diseno-del-libro");
+const comoTodos = buscar<HTMLButtonElement>("como-todos");
 const notasEnSuLugar = buscar("notas-en-su-lugar");
-const LADOS = ["interior", "exterior", "superior", "inferior"] as const;
-/** De la página del PDF, en milímetros. Lo mismo que en `libro.typ`. */
-const HOJA = { ancho: 140, alto: 210 };
+const diseno = crearDiseno("exportacion", alCambiarElDiseno);
 
 let libro: Ficha | null = null;
 let archivo = "";
+/** El diseño de los libros que no tienen uno propio. */
+let general: Diseno | null = null;
 
-const elegido = (nombre: "formato" | "portada" | "notas") =>
-  (formulario.elements.namedItem(nombre) as RadioNodeList).value;
-const margen = (lado: keyof Margenes) => formulario.elements.namedItem(lado) as HTMLInputElement;
+const opciones = (nombre: "formato" | "portada" | "notas") =>
+  formulario.elements.namedItem(nombre) as RadioNodeList;
 
 const ajustes = (): Ajustes => ({
-  notas_al_final: elegido("notas") === "final",
-  margenes: Object.fromEntries(
-    LADOS.map((lado) => [lado, margen(lado).valueAsNumber]),
-  ) as Margenes,
+  ...diseno.leer(),
+  notas_al_final: opciones("notas").value === "final",
+  cubierta: opciones("portada").value === "foto",
 });
 
-function ponerAjustes({ notas_al_final, margenes }: Ajustes) {
-  (formulario.elements.namedItem("notas") as RadioNodeList).value = notas_al_final ? "final" : "pie";
-  for (const lado of LADOS) margen(lado).value = String(margenes[lado]);
-  dibujarHojas();
+const datos = () => ({ titulo: titulo.value.trim(), autor: autor.value.trim() });
+
+/** El que aparece elegido. Después se queda el último que se usó. */
+export function ponerFormato(formato: Formato) {
+  opciones("formato").value = formato;
+  alCambiarDeFormato();
 }
 
-/** Los márgenes solo existen en el PDF: en un EPUB los pone cada lector. */
+/** El diseño solo existe en el PDF: en un EPUB lo decide cada lector. */
 function alCambiarDeFormato() {
-  const esPdf = elegido("formato") === "pdf";
-  deLosMargenes.hidden = !esPdf;
-  // Si no se ven, tampoco deben impedir que se exporte.
-  deLosMargenes.disabled = !esPdf;
+  const esPdf = opciones("formato").value === "pdf";
+  delPdf.hidden = verVista.hidden = !esPdf;
+  // Si no se ve, tampoco debe impedir que se exporte.
+  delPdf.disabled = !esPdf;
   notasEnSuLugar.textContent = esPdf ? "Al pie de su página" : "Al final de cada capítulo";
 }
 
-/** Dos páginas enfrentadas, para ver qué lado es cuál. */
-function dibujarHojas() {
-  const { interior, exterior, superior, inferior } = ajustes().margenes;
-  deLosMargenes.querySelectorAll<HTMLElement>("#hojas i").forEach((texto, i) => {
-    const [izquierda, derecha] = i === 0 ? [exterior, interior] : [interior, exterior];
-    const [x, y] = [100 / HOJA.ancho, 100 / HOJA.alto];
-    texto.style.inset = `${superior * y}% ${derecha * x}% ${inferior * y}% ${izquierda * x}%`;
-  });
+function alCambiarElDiseno() {
+  comoTodos.hidden = !general || iguales(diseno.leer(), general);
 }
 
 /** Muestra la ventana y devuelve el título y el autor con los que quedó el libro. */
@@ -65,8 +64,11 @@ export async function abrir(ficha: Ficha): Promise<Pick<Ficha, "titulo" | "autor
   libro = ficha;
   titulo.value = ficha.titulo;
   autor.value = ficha.autor;
-  ponerAjustes((await resumir(null)).ajustes);
-  alCambiarDeFormato();
+  const resumen = await resumir(null);
+  general = resumen.generales;
+  opciones("notas").value = resumen.ajustes.notas_al_final ? "final" : "pie";
+  diseno.poner(resumen.ajustes);
+  alCambiarElDiseno();
   mostrar.hidden = true;
   resultado.textContent = "";
   ventana.showModal();
@@ -77,9 +79,7 @@ export async function abrir(ficha: Ficha): Promise<Pick<Ficha, "titulo" | "autor
 /** Con la cubierta de portada, lo que dice ya no sale en el texto y los capítulos cambian. */
 async function resumir(cubierta: boolean | null): Promise<Resumen> {
   const resumen = await invoke<Resumen>("resumen", { cubierta });
-  (formulario.elements.namedItem("portada") as RadioNodeList).value = resumen.cubierta
-    ? "foto"
-    : "letras";
+  opciones("portada").value = resumen.cubierta ? "foto" : "letras";
   ponerCapitulos(resumen.capitulos);
   if (libro) {
     avisos.replaceChildren(...avisosDe(libro, resumen).map((aviso) => crear("li", {}, aviso)));
@@ -137,21 +137,12 @@ function avisosDe(ficha: Ficha, resumen: Resumen): string[] {
   return lista;
 }
 
-/** Con los campos escondidos puede haber quedado alguno vacío. */
-function ajustesValidos(): Ajustes {
-  const { notas_al_final, margenes } = ajustes();
-  for (const lado of LADOS) {
-    if (Number.isNaN(margenes[lado])) margenes[lado] = Number(margen(lado).min);
-  }
-  return { notas_al_final, margenes };
-}
-
 async function exportar() {
   if (!libro) return;
-  const datos = { titulo: titulo.value.trim(), autor: autor.value.trim() };
-  const formato = elegido("formato");
+  const nuevos = datos();
+  const formato = opciones("formato").value;
   // Estos signos no se pueden usar en el nombre de un archivo en Windows.
-  const nombre = datos.titulo.replace(/[\\/:*?"<>|]/g, " ").replace(/\s+/g, " ").trim() || "Libro";
+  const nombre = nuevos.titulo.replace(/[\\/:*?"<>|]/g, " ").replace(/\s+/g, " ").trim() || "Libro";
   const ruta = await save({
     defaultPath: `${nombre}.${formato}`,
     filters: [{ name: formato.toUpperCase(), extensions: [formato] }],
@@ -162,14 +153,9 @@ async function exportar() {
   resultado.className = "";
   resultado.textContent = "Armando el libro…";
   try {
-    await invoke("cambiar_ficha", { id: libro.id, ...datos });
-    libro = { ...libro, ...datos };
-    archivo = await invoke<string>("exportar", {
-      ruta,
-      formato,
-      cubierta: elegido("portada") === "foto",
-      ajustes: ajustesValidos(),
-    });
+    await invoke("cambiar_ficha", { id: libro.id, ...nuevos });
+    libro = { ...libro, ...nuevos };
+    archivo = await invoke<string>("exportar", { ruta, formato, ajustes: ajustes() });
     resultado.textContent = `Listo: ${archivo.split(/[\\/]/).pop()}`;
     mostrar.hidden = false;
   } catch (error) {
@@ -184,12 +170,21 @@ formulario.addEventListener("submit", (evento) => {
   void exportar();
 });
 for (const opcion of formulario.querySelectorAll<HTMLInputElement>('[name="portada"]')) {
-  opcion.addEventListener("change", () => void resumir(elegido("portada") === "foto"));
+  opcion.addEventListener("change", () => void resumir(opciones("portada").value === "foto"));
 }
 for (const opcion of formulario.querySelectorAll<HTMLInputElement>('[name="formato"]')) {
   opcion.addEventListener("change", alCambiarDeFormato);
 }
-deLosMargenes.addEventListener("input", dibujarHojas);
+comoTodos.addEventListener("click", () => {
+  if (!general) return;
+  diseno.poner(general);
+  alCambiarElDiseno();
+});
+verVista.addEventListener("click", async () => {
+  if (!formulario.reportValidity()) return;
+  const pedido = { ajustes: ajustes(), ...datos(), lugar: editor.lugar() };
+  if (await vista.abrir(pedido)) formulario.requestSubmit();
+});
 revisar.addEventListener("click", () => {
   ventana.close();
   void revision.irALaPrimeraDuda();

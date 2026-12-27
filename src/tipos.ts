@@ -66,6 +66,8 @@ export type Estilo = {
   sangria: Sangria | null;
   /** Un renglón en blanco antes. */
   espacio: boolean;
+  /** Empieza en una página nueva. */
+  salto: boolean;
   /** Qué parte del ancho del texto ocupa una imagen, de 10 a 100. */
   ancho: number | null;
 };
@@ -73,7 +75,7 @@ export type Estilo = {
 export type CambioDeEstilo =
   | { cambio: "alineacion"; valor: Alineacion | null }
   | { cambio: "sangria"; valor: Sangria | null }
-  | { cambio: "espacio"; valor: boolean }
+  | { cambio: "espacio" | "salto"; valor: boolean }
   | { cambio: "ancho"; valor: number | null }
   | { cambio: "quitar" };
 
@@ -137,14 +139,68 @@ export type Resumen = {
   notas_sueltas: number;
   /** Si la portada es la foto de la primera página. */
   cubierta: boolean;
-  /** Lo que se eligió la última vez que se exportó. */
+  /** Cómo sale este libro, y cómo salen los que no tienen nada propio. */
   ajustes: Ajustes;
+  generales: Ajustes;
 };
 
 /** En milímetros. El interior es el del lomo. */
 export type Margenes = Record<"interior" | "exterior" | "superior" | "inferior", number>;
 
-export type Ajustes = { notas_al_final: boolean; margenes: Margenes };
+/** Cómo es el PDF. En un EPUB lo decide quien lee. */
+export type Diseno = {
+  hoja: "libro" | "a5" | "media_carta" | "seis_por_nueve" | "a4" | "carta";
+  margenes: Margenes;
+  letra: "libertinus" | "computer_modern";
+  /** En puntos. */
+  tamano: number;
+  interlineado: "compacto" | "normal" | "amplio" | "doble";
+  separacion: "sangria" | "espacio";
+  justificar: boolean;
+  guiones: boolean;
+  numeros_de_pagina: boolean;
+  encabezados: boolean;
+  indice: boolean;
+  capitulos_a_la_derecha: boolean;
+};
+
+export type Ajustes = Diseno & {
+  notas_al_final: boolean;
+  /** Si la portada es la foto de la primera página. Sin decirlo, decide Tyto. */
+  cubierta: boolean | null;
+};
+
+export type Formato = "epub" | "pdf";
+
+/** Lo que se elige una vez para toda la app. */
+export type Configuracion = {
+  exportar: Ajustes;
+  formato: Formato;
+  apariencia: "sistema" | "clara" | "oscura";
+  /** El tamaño del texto en la ventana, en píxeles. */
+  letra: number;
+  al_abrir: "revisar" | "editar";
+  leer_al_agregar: boolean;
+};
+
+/** Qué PDF se quiere ver. Lo que es `null` va como está guardado. */
+export type PedidoDeVista = {
+  ajustes: Ajustes | null;
+  titulo: string | null;
+  autor: string | null;
+  /** La palabra en la que se está trabajando, para empezar en su página. */
+  lugar: number | null;
+};
+
+export type VistaCompuesta = {
+  turno: number;
+  paginas: number;
+  /** De cada página, en milímetros. */
+  ancho: number;
+  alto: number;
+  /** Por cuál empezar, contando desde 1. */
+  pagina: number;
+};
 
 export type Consulta = {
   buscar: string;

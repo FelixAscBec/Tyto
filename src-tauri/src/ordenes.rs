@@ -9,12 +9,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, bail};
-use serde::Deserialize;
-use tauri::ipc::Channel;
-use tauri::{AppHandle, Manager, State};
+use serde::{Deserialize, Serialize};
+use tauri::ipc::{Channel, Response};
+use tauri::{AppHandle, Manager, State, Theme};
 use tyto_nucleo::biblioteca::{Ficha, IdLibro};
 use tyto_nucleo::busqueda::Consulta;
+use tyto_nucleo::configuracion::{Apariencia, Configuracion, FormatoDeLibro};
 use tyto_nucleo::formato::AjustesDeExportar;
+use tyto_nucleo::impresion::VistaPrevia;
 use tyto_nucleo::original::{abrir_foto, es_foto, es_pdf, ordenar_por_nombre};
 use tyto_nucleo::parrafos::IdPalabra;
 use tyto_nucleo::revision::{Accion, Detalle};
@@ -45,7 +47,7 @@ pub fn crear_de_pdf(estado: State<'_, Estado>, ruta: PathBuf) -> Respuesta<IdLib
             bail!("Ese archivo no es un PDF");
         }
         let id = abrir(&estado.biblioteca).crear_de_pdf(&ruta)?;
-        poner_portada(&estado, id);
+        preparar(&estado, id)?;
         Ok(id)
     };
     crear().map_err(explicar)
@@ -63,10 +65,20 @@ pub fn crear_de_fotos(
             bail!("El libro necesita un título");
         }
         let id = abrir(&estado.biblioteca).crear_de_fotos(titulo, &rutas)?;
-        poner_portada(&estado, id);
+        preparar(&estado, id)?;
         Ok(id)
     };
     crear().map_err(explicar)
+}
+
+/// Lo que le falta a un libro recién creado.
+fn preparar(estado: &Estado, id: IdLibro) -> Result<()> {
+    poner_portada(estado, id);
+    let biblioteca = abrir(&estado.biblioteca);
+    if !biblioteca.configuracion()?.leer_al_agregar {
+        biblioteca.pausar(id, true)?;
+    }
+    Ok(())
 }
 
 /// Un libro sin portada sigue siendo un libro: si falla, se queda sin ella.
@@ -305,14 +317,15 @@ pub fn buscar(estado: State<'_, Estado>, consulta: Consulta) -> Respuesta<Result
         .map_err(explicar)
 }
 
-// Exportar
-
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Formato {
-    Epub,
-    Pdf,
+/// Recuerda en qué palabra se quedó quien revisa.
+#[tauri::command(async)]
+pub fn recordar_lugar(estado: State<'_, Estado>, id: IdPalabra) -> Respuesta<()> {
+    estado
+        .con_el_libro(|libro| abrir(&estado.biblioteca).guardar_lugar(libro.id, id))
+        .map_err(explicar)
 }
+
+// Exportar
 
 #[tauri::command(async)]
 pub fn resumen(estado: State<'_, Estado>, cubierta: Option<bool>) -> Respuesta<Resumen> {
@@ -326,20 +339,23 @@ pub fn resumen(estado: State<'_, Estado>, cubierta: Option<bool>) -> Respuesta<R
 pub fn exportar(
     estado: State<'_, Estado>,
     ruta: PathBuf,
-    formato: Formato,
-    cubierta: bool,
+    formato: FormatoDeLibro,
     ajustes: AjustesDeExportar,
 ) -> Respuesta<PathBuf> {
     let exportar = || {
         // Componer tarda: el libro queda libre mientras tanto para seguir leyendo y corrigiendo.
-        let edicion = estado.con_el_libro(|libro| libro.edicion(cubierta, ajustes))?;
+        let edicion = estado.con_el_libro(|libro| {
+            let edicion = libro.edicion(Some(ajustes))?;
+            libro.recordar_ajustes(&edicion.ajustes)?;
+            Ok(edicion)
+        })?;
         let (datos, extension) = match formato {
-            Formato::Epub => {
+            FormatoDeLibro::Epub => {
                 let mut destino = Cursor::new(Vec::new());
                 epub::escribir(&edicion, &impresion::portada(&edicion)?, &mut destino)?;
                 (destino.into_inner(), "epub")
             }
-            Formato::Pdf => (impresion::pdf(&edicion)?, "pdf"),
+            FormatoDeLibro::Pdf => (impresion::pdf(&edicion)?, "pdf"),
         };
         let ruta = con_extension(ruta, extension);
         guardar_completo(&ruta, &datos)
@@ -383,12 +399,126 @@ pub fn mostrar_en_carpeta(ruta: PathBuf) -> Respuesta<()> {
     tauri_plugin_opener::reveal_item_in_dir(ruta).map_err(|e| e.to_string())
 }
 
-/// Recuerda en qué palabra se quedó quien revisa.
+// Vista previa
+
+/// Qué PDF se quiere ver. Lo que no se dice va como está guardado.
+#[derive(Deserialize)]
+pub struct PedidoDeVista {
+    ajustes: Option<AjustesDeExportar>,
+    titulo: Option<String>,
+    autor: Option<String>,
+    /// La palabra en la que se está trabajando, para empezar en su página.
+    lugar: Option<IdPalabra>,
+}
+
+#[derive(Serialize)]
+pub struct VistaCompuesta {
+    /// Con qué número se piden sus páginas.
+    turno: u64,
+    paginas: usize,
+    /// De cada página, en milímetros.
+    ancho: f32,
+    alto: f32,
+    /// Por cuál empezar, contando desde 1.
+    pagina: usize,
+}
+
+/// Compone el PDF sin guardarlo. No devuelve nada si se cerró mientras tanto.
 #[tauri::command(async)]
-pub fn recordar_lugar(estado: State<'_, Estado>, id: IdPalabra) -> Respuesta<()> {
-    estado
-        .con_el_libro(|libro| abrir(&estado.biblioteca).guardar_lugar(libro.id, id))
-        .map_err(explicar)
+pub fn componer_vista(
+    estado: State<'_, Estado>,
+    pedido: PedidoDeVista,
+) -> Respuesta<Option<VistaCompuesta>> {
+    let componer = || {
+        let turno = estado.otra_vista();
+        // Componer tarda: el libro queda libre mientras tanto para seguir leyendo.
+        let (mut edicion, cerca) = estado.con_el_libro(|libro| {
+            let cerca = pedido.lugar.map(|lugar| libro.cerca_de(lugar));
+            Ok((libro.edicion(pedido.ajustes)?, cerca.unwrap_or_default()))
+        })?;
+        if let Some(titulo) = pedido.titulo.filter(|titulo| !titulo.is_empty()) {
+            edicion.titulo = titulo;
+        }
+        if let Some(autor) = pedido.autor {
+            edicion.autor = autor;
+        }
+        let vista = VistaPrevia::componer(&edicion)?;
+        let (ancho, alto) = edicion.ajustes.hoja.medidas();
+        let compuesta = VistaCompuesta {
+            turno,
+            paginas: vista.paginas(),
+            ancho,
+            alto,
+            pagina: cerca
+                .iter()
+                .find_map(|id| vista.pagina_de(*id))
+                .unwrap_or(1),
+        };
+        Ok(estado.poner_vista(turno, vista).then_some(compuesta))
+    };
+    componer().map_err(explicar)
+}
+
+/// Una página de la vista previa, en PNG.
+#[tauri::command(async)]
+pub fn pagina_de_vista(
+    estado: State<'_, Estado>,
+    turno: u64,
+    numero: usize,
+    ancho: u32,
+) -> Respuesta<Response> {
+    let dibujar = || {
+        let vista = estado.vista(turno).context("La vista previa ya se cerró")?;
+        Ok(Response::new(vista.pagina(numero, ancho)?))
+    };
+    dibujar().map_err(explicar)
+}
+
+#[tauri::command(async)]
+pub fn cerrar_vista(estado: State<'_, Estado>) {
+    estado.otra_vista();
+}
+
+// Configuración
+
+#[tauri::command(async)]
+pub fn configuracion(estado: State<'_, Estado>) -> Respuesta<Configuracion> {
+    abrir(&estado.biblioteca).configuracion().map_err(explicar)
+}
+
+#[tauri::command]
+pub fn configuracion_de_fabrica() -> Configuracion {
+    Configuracion::default()
+}
+
+/// Guarda la configuración y la devuelve como quedó.
+#[tauri::command(async)]
+pub fn configurar(
+    app: AppHandle,
+    estado: State<'_, Estado>,
+    nueva: Configuracion,
+) -> Respuesta<Configuracion> {
+    let guardada = abrir(&estado.biblioteca)
+        .guardar_configuracion(nueva)
+        .map_err(explicar)?;
+    vestir(&app, guardada.apariencia);
+    Ok(guardada)
+}
+
+/// Pone clara u oscura la ventana entera, también su barra.
+pub fn vestir(app: &AppHandle, apariencia: Apariencia) {
+    app.set_theme(match apariencia {
+        Apariencia::Sistema => None,
+        Apariencia::Clara => Some(Theme::Light),
+        Apariencia::Oscura => Some(Theme::Dark),
+    });
+}
+
+/// Abre la carpeta de la biblioteca, para copiarla a otro lado.
+#[tauri::command(async)]
+pub fn mostrar_biblioteca(app: AppHandle) -> Respuesta<()> {
+    let carpeta = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    tauri_plugin_opener::open_path(carpeta, None::<&str>).map_err(|e| e.to_string())
 }
 
 // Acerca de Tyto

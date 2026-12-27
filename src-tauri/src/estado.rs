@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 use tauri::{AppHandle, Manager};
 use tyto_nucleo::biblioteca::Biblioteca;
 use tyto_nucleo::dudas::Diccionario;
+use tyto_nucleo::impresion::VistaPrevia;
 use tyto_nucleo::libro::LectorDeLibros;
 use tyto_nucleo::ocr::Ajustes;
 
@@ -21,6 +22,16 @@ pub struct Estado {
     pub turno_de_leer: Mutex<()>,
     /// Aviso para detener la lectura en curso.
     alto: Mutex<Arc<AtomicBool>>,
+    vista: Mutex<Vista>,
+}
+
+/// El PDF que se ve antes de guardarlo. Un libro largo ocupa mucho: solo se guarda el último, y solo
+/// mientras se ve.
+#[derive(Default)]
+struct Vista {
+    /// Aumenta cada vez que se pide otra o se cierra.
+    turno: u64,
+    compuesta: Option<Arc<VistaPrevia>>,
 }
 
 impl Estado {
@@ -33,6 +44,7 @@ impl Estado {
             diccionario: Mutex::default(),
             turno_de_leer: Mutex::default(),
             alto: Mutex::default(),
+            vista: Mutex::default(),
         })
     }
 
@@ -53,6 +65,29 @@ impl Estado {
         alto.store(true, Ordering::Relaxed);
         *alto = Arc::default();
         alto.clone()
+    }
+
+    /// Olvida la vista previa que hubiera y da el turno de la que sigue.
+    pub fn otra_vista(&self) -> u64 {
+        let mut vista = abrir(&self.vista);
+        vista.compuesta = None;
+        vista.turno += 1;
+        vista.turno
+    }
+
+    /// Devuelve si se quedó. Mientras se componía, pudo cerrarse o pedirse otra.
+    pub fn poner_vista(&self, turno: u64, compuesta: VistaPrevia) -> bool {
+        let mut vista = abrir(&self.vista);
+        let a_tiempo = vista.turno == turno;
+        if a_tiempo {
+            vista.compuesta = Some(Arc::new(compuesta));
+        }
+        a_tiempo
+    }
+
+    pub fn vista(&self, turno: u64) -> Option<Arc<VistaPrevia>> {
+        let vista = abrir(&self.vista);
+        vista.compuesta.clone().filter(|_| vista.turno == turno)
     }
 
     pub fn con_el_libro<T>(&self, hacer: impl FnOnce(&mut LibroAbierto) -> Result<T>) -> Result<T> {

@@ -26,7 +26,11 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             match Estado::nuevo(&app.path().app_data_dir()?) {
-                Ok(estado) => app.manage(estado),
+                Ok(estado) => {
+                    let configuracion = estado::abrir(&estado.biblioteca).configuracion()?;
+                    ordenes::vestir(app.handle(), configuracion.apariencia);
+                    app.manage(estado)
+                }
                 // Sin biblioteca no hay nada que mostrar: se explica y se cierra.
                 Err(error) => return explicar_y_salir(app, &error),
             };
@@ -56,6 +60,13 @@ fn main() {
             ordenes::resumen,
             ordenes::exportar,
             ordenes::mostrar_en_carpeta,
+            ordenes::componer_vista,
+            ordenes::pagina_de_vista,
+            ordenes::cerrar_vista,
+            ordenes::configuracion,
+            ordenes::configuracion_de_fabrica,
+            ordenes::configurar,
+            ordenes::mostrar_biblioteca,
             ordenes::licencias,
             ordenes::ver_codigo,
         ]);

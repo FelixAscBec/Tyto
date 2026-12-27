@@ -127,8 +127,9 @@ pub struct Resumen {
     notas_sueltas: usize,
     /// Si la portada es la foto de la primera página.
     cubierta: bool,
-    /// Lo que se eligió la última vez que se exportó.
+    /// Cómo sale este libro, y cómo salen los que no tienen nada propio.
     ajustes: AjustesDeExportar,
+    generales: AjustesDeExportar,
 }
 
 pub struct LibroAbierto {
@@ -393,9 +394,14 @@ impl LibroAbierto {
         Ok(())
     }
 
-    /// Lo que conviene saber antes de exportar. Sin `cubierta`, decide Tyto si la foto sirve.
+    /// Lo que conviene saber antes de exportar. Sin `cubierta`, va la portada de la última vez.
     pub fn resumen(&self, cubierta: Option<bool>) -> Result<Resumen> {
-        let cubierta = cubierta.unwrap_or_else(|| edicion::parece_portada(&self.vista));
+        let (ajustes, generales) = {
+            let biblioteca = abrir(&self.biblioteca);
+            let ajustes = biblioteca.ajustes_de_exportar(self.id)?;
+            (ajustes, biblioteca.configuracion()?.exportar)
+        };
+        let cubierta = self.con_cubierta(cubierta.or(ajustes.cubierta));
         let (capitulos, _) = self.capitulos(&self.portada(cubierta));
         let piezas = capitulos.iter().flat_map(|c| &c.piezas);
         Ok(Resumen {
@@ -409,35 +415,59 @@ impl LibroAbierto {
                 .collect(),
             dudas: contar_dudas(&self.vista),
             cubierta,
-            ajustes: abrir(&self.biblioteca).ajustes_de_exportar(self.id)?,
+            ajustes,
+            generales,
         })
     }
 
-    /// El libro final, como está ahora mismo. Con `cubierta`, la portada es la primera foto.
-    ///
-    /// Los ajustes quedan guardados para la próxima vez.
-    pub fn edicion(&self, cubierta: bool, ajustes: AjustesDeExportar) -> Result<Edicion> {
+    /// Si nadie lo ha dicho, decide Tyto si la primera foto sirve de portada.
+    fn con_cubierta(&self, elegida: Option<bool>) -> bool {
+        elegida.unwrap_or_else(|| edicion::parece_portada(&self.vista))
+    }
+
+    /// El libro final, como está ahora mismo. Sin `ajustes`, van los guardados.
+    pub fn edicion(&self, ajustes: Option<AjustesDeExportar>) -> Result<Edicion> {
         if self.vista.is_empty() {
             bail!("Todavía no hay ninguna página leída");
         }
-        let portada = self.portada(cubierta);
-        let (capitulos, imagenes) = self.capitulos(&portada);
-        let biblioteca = abrir(&self.biblioteca);
-        let ficha = biblioteca.ficha(self.id)?;
-        let ajustes = AjustesDeExportar {
-            margenes: ajustes.margenes.dentro_de_lo_posible(),
-            ..ajustes
+        let (ficha, identificador, guardados) = {
+            let biblioteca = abrir(&self.biblioteca);
+            (
+                biblioteca.ficha(self.id)?,
+                biblioteca.identificador(self.id)?,
+                biblioteca.ajustes_de_exportar(self.id)?,
+            )
         };
-        biblioteca.guardar_ajustes_de_exportar(self.id, &ajustes)?;
+        let ajustes = ajustes.unwrap_or(guardados).dentro_de_lo_posible();
+        let portada = self.portada(self.con_cubierta(ajustes.cubierta));
+        let (capitulos, imagenes) = self.capitulos(&portada);
         Ok(Edicion {
             titulo: ficha.titulo,
             autor: ficha.autor,
-            identificador: biblioteca.identificador(self.id)?,
+            identificador,
             portada,
             capitulos,
             imagenes,
             ajustes,
         })
+    }
+
+    /// Para que la próxima vez salga igual.
+    pub fn recordar_ajustes(&self, ajustes: &AjustesDeExportar) -> Result<()> {
+        abrir(&self.biblioteca).guardar_ajustes_de_exportar(self.id, ajustes)
+    }
+
+    /// Los párrafos desde el de esta palabra hasta el último, y luego los de antes, del más cercano
+    /// al más lejano.
+    pub fn cerca_de(&self, palabra: IdPalabra) -> Vec<IdPalabra> {
+        let aqui = self
+            .vista
+            .iter()
+            .position(|p| p.palabras.iter().any(|p| p.id == palabra))
+            .unwrap_or(0);
+        let (antes, despues) = self.vista.split_at(aqui);
+        let parrafos = despues.iter().chain(antes.iter().rev());
+        parrafos.map(|p| p.id).collect()
     }
 
     fn portada(&self, cubierta: bool) -> Portada {

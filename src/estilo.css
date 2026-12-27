@@ -210,6 +210,7 @@ dialog form {
 dialog label:not(.opcion) {
   display: grid;
   gap: 4px;
+  align-content: start;
 }
 
 dialog form {
@@ -252,10 +253,52 @@ dialog form {
   white-space: pre-wrap;
 }
 
-/* Exportar */
+/* Configuración y exportar */
 
+#configuracion,
+#exportacion {
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+}
+
+#configuracion form,
 #exportacion form {
-  width: 440px;
+  width: auto;
+}
+
+.columnas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px 32px;
+}
+
+.columna {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+  /* En la ventana más angosta también caben las dos. */
+  width: clamp(300px, 50vw - 56px, 370px);
+}
+
+.columna h3,
+.columna > legend {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.columna h3:not(:first-child) {
+  margin-top: 8px;
+}
+
+.columna select,
+.columna input:not([type="checkbox"], [type="radio"]) {
+  width: 100%;
+}
+
+[data-diseno] {
+  display: grid;
+  gap: 14px;
 }
 
 fieldset {
@@ -263,6 +306,7 @@ fieldset {
   gap: 6px;
   border: 0;
   padding: 0;
+  min-width: 0;
 }
 
 legend {
@@ -270,62 +314,157 @@ legend {
   margin-bottom: 6px;
 }
 
-#con-hojas {
-  flex-wrap: nowrap;
+.con-hojas {
+  display: flex;
+  align-items: center;
   gap: 20px;
 }
 
-#hojas {
+.hojas {
   display: flex;
   flex-shrink: 0;
 }
 
-#hojas div {
+.hojas div {
   position: relative;
-  width: 78px;
-  aspect-ratio: 140 / 210;
+  height: 112px;
   background: #ffffff;
   border: 1px solid #b9b5c4;
 }
 
-#hojas div:first-child {
+.hojas div:first-child {
   border-right-style: dashed;
 }
 
-#hojas div:last-child {
+.hojas div:last-child {
   border-left: 0;
 }
 
 /* El lugar del texto, como renglones. */
-#hojas i {
+.hojas i {
   position: absolute;
   background: repeating-linear-gradient(#6631d7 0 1.5px, transparent 1.5px 5px);
   opacity: 0.55;
 }
 
-#campos-de-margenes {
+.pares {
   display: grid;
   grid-template-columns: 1fr 1fr;
+  gap: 8px 12px;
+}
+
+.opciones {
+  display: grid;
   gap: 8px;
 }
 
-#campos-de-margenes input {
-  width: 100%;
-}
-
-#exportacion {
-  max-height: calc(100vh - 24px);
-  overflow-y: auto;
+#fallo-al-configurar:empty {
+  display: none;
 }
 
 /* Si la ventana es baja, los botones se quedan a la vista. */
-#acciones-de-exportar {
+.acciones {
   position: sticky;
   bottom: -24px;
   margin: 0 -24px -24px;
   padding: 12px 24px 24px;
   background: var(--fondo);
 }
+
+/* Vista previa */
+
+#vista[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: calc(100vw - 32px);
+  height: calc(100vh - 32px);
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+}
+
+#vista header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--linea);
+  font-size: 14px;
+}
+
+#vista h2 {
+  font-size: 18px;
+}
+
+#vista-estado {
+  flex: 1;
+}
+
+#vista-lugar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+#vista-pagina {
+  width: 72px;
+}
+
+#vista header button {
+  padding: 8px 14px;
+}
+
+#vista header .grupo button[aria-pressed="true"] {
+  color: var(--sobre-marca);
+  background: var(--marca);
+  border-color: var(--marca);
+}
+
+#impresas {
+  display: grid;
+  grid-template-columns: var(--ancho);
+  grid-auto-rows: var(--alto);
+  /* Si las páginas no caben de lado, que se pueda llegar a su orilla izquierda. */
+  justify-content: safe center;
+  row-gap: 36px;
+  padding: 24px;
+  overflow: auto;
+  background: light-dark(#e6e3ec, #0c0a10);
+}
+
+#impresas:focus-visible {
+  outline-offset: -3px;
+}
+
+/* Un libro abierto: la portada va sola, a la derecha. */
+#impresas.dobles {
+  grid-template-columns: var(--ancho) var(--ancho);
+}
+
+#impresas.dobles figure:first-child {
+  grid-column: 2;
+}
+
+#impresas figure {
+  background: #ffffff;
+  box-shadow: 0 1px 6px rgb(0 0 0 / 28%);
+}
+
+#impresas img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* El doblez entre dos páginas. */
+#impresas.dobles figure:nth-child(even) {
+  border-right: 1px solid #d5d1dd;
+}
+
+/* Exportar */
 
 #capitulos {
   max-height: 140px;
@@ -586,7 +725,8 @@ legend {
   overflow-y: auto;
   padding: 20px max(28px, (100% - 66ch) / 2) 48px;
   font-family: "Iowan Old Style", "Palatino Linotype", Palatino, "Noto Serif", Georgia, serif;
-  font-size: 18px;
+  /* Se elige en la configuración. */
+  font-size: var(--letra, 18px);
   line-height: 1.6;
 }
 
@@ -625,14 +765,14 @@ legend {
 }
 
 .escrito .pie_de_foto {
-  font-size: 15px;
+  font-size: 0.84em;
   font-style: italic;
   text-align: center;
   text-indent: 0;
 }
 
 .escrito .nota {
-  font-size: 16px;
+  font-size: 0.89em;
   text-indent: 0;
   margin: 0 0 14px;
 }
@@ -643,6 +783,20 @@ legend {
   display: block;
   color: var(--tinta-suave);
   font: 12px system-ui, sans-serif;
+}
+
+/* Tampoco es parte del texto. */
+.escrito .salto:not(img)::before {
+  content: "Salto de página";
+  display: block;
+  margin: 22px 0 14px;
+  color: var(--marca);
+  background:
+    linear-gradient(var(--fondo), var(--fondo)) center / 128px 100% no-repeat,
+    repeating-linear-gradient(90deg, var(--marca) 0 6px, transparent 6px 12px) center / 100% 1px no-repeat;
+  font: 12px / 1.5 system-ui, sans-serif;
+  text-align: center;
+  text-indent: 0;
 }
 
 #notas:empty::before {
@@ -720,6 +874,13 @@ legend {
   max-height: 60vh;
   object-fit: contain;
   margin: 20px auto;
+}
+
+/* Dentro de una imagen no cabe un letrero: lleva solo la línea. */
+.escrito img.salto {
+  padding-top: 20px;
+  border-top: 1px dashed var(--marca);
+  border-radius: 0;
 }
 
 .escrito img.izquierda {

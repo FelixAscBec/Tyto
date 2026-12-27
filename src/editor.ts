@@ -21,6 +21,7 @@ const sangria = buscar<HTMLSelectElement>("sangria");
 const negrita = buscar<HTMLButtonElement>("negrita");
 const cursiva = buscar<HTMLButtonElement>("cursiva");
 const espacio = buscar<HTMLButtonElement>("espacio");
+const salto = buscar<HTMLButtonElement>("salto");
 const ancho = buscar<HTMLSelectElement>("ancho-imagen");
 const imagenOriginal = buscar<HTMLButtonElement>("imagen-original");
 const alineaciones = [...barra.querySelectorAll<HTMLButtonElement>("[data-alineacion]")];
@@ -108,6 +109,8 @@ function cortar({ elemento, letra }: Punto) {
     ? crear("p", { className: "texto" })
     : (elemento.cloneNode(false) as HTMLElement);
   delete nuevo.dataset.pagina;
+  // El salto de página se queda con la primera mitad.
+  nuevo.classList.remove("salto");
   nuevo.append(despues);
   elemento.after(nuevo);
   zona.elementos.splice(zona.elementos.indexOf(elemento) + 1, 0, nuevo);
@@ -196,11 +199,19 @@ function antesDeEscribir(evento: InputEvent) {
   if (que.startsWith("delete")) {
     const alFinal = desde.letra === texto.textoDe(desde.elemento).length;
     if (!vacia) return propio(() => borrar(desde, hasta));
+    const siguiente = desde.elemento.nextElementSibling;
+    // Entre dos páginas, lo primero que se borra es el salto.
     if (que.endsWith("Backward") && desde.letra === 0) {
-      return propio(() => unir(desde.elemento.previousElementSibling, desde.elemento));
+      return propio(() => {
+        if (tieneSalto(desde.elemento)) void ponerSalto((actual) => actual, false);
+        else unir(desde.elemento.previousElementSibling, desde.elemento);
+      });
     }
     if (que.endsWith("Forward") && alFinal) {
-      return propio(() => unir(desde.elemento, desde.elemento.nextElementSibling));
+      return propio(() => {
+        if (tieneSalto(siguiente)) void ponerSalto((actual) => actual.nextElementSibling, false);
+        else unir(desde.elemento, siguiente);
+      });
     }
   }
   if (!vacia) {
@@ -257,6 +268,11 @@ for (const lista of listas) {
     }
     if (!activo || !(evento.metaKey || evento.ctrlKey) || evento.altKey) return;
     const tecla = evento.key.toLowerCase();
+    if (tecla === "enter") {
+      evento.preventDefault();
+      saltarAqui();
+      return;
+    }
     if (tecla !== "b" && tecla !== "i") return;
     evento.preventDefault();
     void darEnfasis(tecla === "b" ? "negrita" : "cursiva");
@@ -336,6 +352,39 @@ const darEnfasis = (cual: "cursiva" | "negrita") =>
     return { accion: "dar_enfasis", ids: palabras.map((p) => p.id), [cual]: poner };
   });
 
+// Saltos de página
+
+const tieneSalto = (elemento: Element | null) => elemento?.classList.contains("salto") ?? false;
+
+/** Pone o quita el salto antes de un párrafo o una imagen, que se busca a partir del cursor. */
+const ponerSalto = (cual: (actual: HTMLElement) => Element | null, valor: boolean) =>
+  hacer(() => {
+    const actual = texto.seleccion()?.desde.elemento;
+    const elemento = actual && cual(actual);
+    if (!elemento) return null;
+    const id =
+      elemento instanceof HTMLImageElement
+        ? Number(elemento.dataset.id)
+        : texto.parrafoDe(elemento as HTMLElement)?.palabras[0]?.id;
+    return id === undefined
+      ? null
+      : { accion: "dar_estilo", ids: [id], estilo: { cambio: "salto", valor } };
+  });
+
+/** Lo que sigue al cursor empieza en otra página. */
+function saltarAqui() {
+  const desde = texto.seleccion()?.desde;
+  // Las notas no están en una página propia: van con su llamada o al final.
+  if (!desde || texto.enPantalla() === "notas") return;
+  const quedan = texto.textoDe(desde.elemento).slice(desde.letra).trim() !== "";
+  if (desde.letra > 0 && !quedan) {
+    void ponerSalto((actual) => actual.nextElementSibling, true);
+    return;
+  }
+  if (desde.letra > 0) cortar(desde);
+  void ponerSalto((actual) => actual, true);
+}
+
 const mover = (sentido: "arriba" | "abajo") =>
   hacer(() => {
     const ids = primeras(elegidos());
@@ -370,6 +419,8 @@ function ponerBotones() {
     boton.hidden = deUnaImagen && boton.dataset.alineacion === "justificado";
   }
   espacio.setAttribute("aria-pressed", String(estilo.espacio));
+  salto.setAttribute("aria-pressed", String(estilo.salto));
+  salto.disabled = primero.tipo === "nota";
   if (deUnaImagen) {
     ancho.value = String(estilo.ancho ?? "");
     imagenOriginal.hidden = !primero.reemplazada;
@@ -417,6 +468,16 @@ sangria.addEventListener("change", () => {
 });
 espacio.addEventListener("click", () => {
   void darEstilo({ cambio: "espacio", valor: !elegidos().every((p) => p.estilo.espacio) });
+});
+salto.addEventListener("click", () => {
+  void hacer(() => {
+    // Con varios párrafos seleccionados, juntos empiezan en una página: el salto va en el primero.
+    const [primero] = elegidos();
+    const id = primero?.palabras[0]?.id;
+    return primero && id !== undefined
+      ? { accion: "dar_estilo", ids: [id], estilo: { cambio: "salto", valor: !primero.estilo.salto } }
+      : null;
+  });
 });
 buscar("quitar-estilo").addEventListener("click", () => void darEstilo({ cambio: "quitar" }));
 buscar("subir").addEventListener("click", () => void mover("arriba"));
@@ -469,6 +530,10 @@ buscar("quitar-imagen").addEventListener("click", () => void quitarImagen());
 // Cambiar de modo
 
 export const editando = () => activo;
+
+/** La palabra en la que se está trabajando: la del cursor o la primera que se ve. */
+export const lugar = (): number | null =>
+  (activo ? (imagen ?? texto.palabrasSeleccionadas()[0]?.id) : null) ?? texto.dondeVa();
 
 export async function editar(si: boolean) {
   if (activo === si) return;

@@ -942,6 +942,29 @@ legend {
   font-size: 14px;
 }
 
+#mesa .icono {
+  padding: 7px 12px;
+}
+
+#mesa .icono.principal {
+  padding-inline: 20px;
+}
+
+#mesa .icono svg {
+  display: block;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#mesa .icono.principal svg {
+  stroke-width: 2.2;
+}
+
 #mesa > .fila:first-child {
   flex-wrap: nowrap;
 }

@@ -222,9 +222,8 @@ function ponerOpciones({ id, duda }: Palabra) {
   );
   ponerEnTodas();
   vocabulario.hidden = duda?.clase !== "desconocida";
-  parrafo.textContent = detalle.empieza_parrafo
-    ? "Unir con el párrafo anterior"
-    : "Empezar párrafo aquí";
+  if (detalle.empieza_parrafo) ponerIcono(parrafo, "unir", "Unir con el párrafo anterior");
+  else ponerIcono(parrafo, "separar", "Empezar párrafo aquí");
   parrafo.hidden =
     campoTipo.hidden || (detalle.empieza_parrafo && texto.todas()[0]?.id === id);
   signos.hidden = duda?.clase !== "signo" || detalle.signos_iguales < 2;
@@ -237,9 +236,20 @@ function ponerOpciones({ id, duda }: Palabra) {
 const sinCambios = () =>
   elegida !== null && campo.value.trim() === texto.palabra(elegida)?.texto;
 
+/** Deja a la vista uno de los iconos del botón. Su nombre sale al pasar el cursor. */
+function ponerIcono(boton: HTMLButtonElement, icono: string, nombre: string) {
+  for (const cada of boton.querySelectorAll<SVGElement>("[data-icono]")) {
+    cada.toggleAttribute("hidden", cada.dataset.icono !== icono);
+  }
+  boton.title = nombre;
+  boton.setAttribute("aria-label", nombre);
+}
+
 /** Aceptar lo que hay y cambiarlo son cosas distintas: el botón dice cuál de las dos va a pasar. */
 function ponerBotonGuardar() {
-  guardar.textContent = sinCambios() ? "Está bien así" : "Guardar y seguir";
+  if (sinCambios()) ponerIcono(guardar, "bien", "Está bien así");
+  else ponerIcono(guardar, "guardar", "Guardar y seguir");
+  guardar.title += " (Enter)";
 }
 
 /** Lo escrito o, si no se ha escrito nada, la primera sugerencia. */

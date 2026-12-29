@@ -306,6 +306,18 @@ pub fn reemplazar_imagen(
         .map_err(explicar)
 }
 
+/// Copia las imágenes elegidas y las pone detrás de un párrafo, o al principio del libro.
+#[tauri::command(async)]
+pub fn agregar_imagenes(
+    estado: State<'_, Estado>,
+    despues_de: Option<IdPalabra>,
+    rutas: Vec<PathBuf>,
+) -> Respuesta<u64> {
+    estado
+        .con_el_libro(|libro| libro.agregar_imagenes(despues_de, &rutas))
+        .map_err(explicar)
+}
+
 #[tauri::command(async)]
 pub fn detalle(estado: State<'_, Estado>, id: IdPalabra) -> Respuesta<Option<Detalle>> {
     estado

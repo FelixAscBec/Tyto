@@ -98,7 +98,12 @@ fn segundo_nivel() -> u8 {
 #[serde(tag = "clase", rename_all = "snake_case")]
 pub enum Trozo {
     Texto(Letras),
-    Nota { nota: Nota },
+    Nota {
+        nota: Nota,
+        /// El de la palabra que la llama.
+        #[serde(default)]
+        tamano: Option<u16>,
+    },
 }
 
 /// Un tramo de texto en el que todas las letras van igual.
@@ -157,7 +162,7 @@ impl Capitulo {
     fn notas(&self) -> Vec<NotaAlFinal<'_>> {
         fn llamadas(trozos: &[Trozo]) -> Vec<NotaAlFinal<'_>> {
             let notas = trozos.iter().filter_map(|trozo| match trozo {
-                Trozo::Nota { nota } => Some(nota),
+                Trozo::Nota { nota, .. } => Some(nota),
                 Trozo::Texto(_) => None,
             });
             let enlazada = true;
@@ -196,10 +201,14 @@ pub(crate) struct Renglon(pub Vec<Trozo>);
 impl Renglon {
     /// `separada` es si lleva un espacio antes.
     pub fn escribir(&mut self, texto: &str, enfasis: Enfasis, separada: bool) {
-        let normal = Enfasis::default();
         let mut espacio = if separada { " " } else { "" };
         if let Some(Trozo::Texto(anterior)) = self.0.last_mut() {
-            // El espacio entre una cursiva y lo demás no va en cursiva.
+            // El espacio entre una cursiva y lo demás no va en cursiva, pero sí de su tamaño.
+            let del_mismo = anterior.enfasis.tamano == enfasis.tamano;
+            let normal = Enfasis {
+                tamano: enfasis.tamano.filter(|_| del_mismo),
+                ..Enfasis::default()
+            };
             if anterior.enfasis == enfasis || anterior.enfasis == normal {
                 anterior.texto.push_str(espacio);
                 espacio = "";
@@ -248,6 +257,7 @@ pub fn parece_portada(vista: &[ParrafoRevisado]) -> bool {
     let palabras: usize = vista
         .iter()
         .take_while(|p| p.lugar.pagina == 0)
+        .filter(|p| !p.es_imagen_agregada())
         .map(|p| match p.tipo.es_recorte() {
             // Una imagen cuenta igual aunque alguien la describa con muchas palabras.
             true => 1,
@@ -265,7 +275,7 @@ pub fn parece_portada(vista: &[ParrafoRevisado]) -> bool {
 pub fn cubierta_reemplazada(vista: &[ParrafoRevisado]) -> Option<&str> {
     let principal = vista
         .iter()
-        .filter(|p| p.lugar.pagina == 0 && p.tipo.es_recorte())
+        .filter(|p| p.lugar.pagina == 0 && p.tipo.es_recorte() && !p.es_imagen_agregada())
         .max_by(|a, b| a.lugar.caja.area().total_cmp(&b.lugar.caja.area()))?;
     let imagen = principal.imagen.as_deref()?;
     parece_portada(vista).then_some(imagen)
@@ -277,7 +287,8 @@ fn de_la_primera(palabra: &PalabraRevisada) -> bool {
 
 /// Quita la primera página. Un párrafo que sigue en la segunda conserva lo de la segunda.
 fn sin_la_primera(parrafo: &ParrafoRevisado) -> Option<Cow<'_, ParrafoRevisado>> {
-    if parrafo.lugar.pagina > 0 {
+    // Una imagen agregada no se ve en la foto de la portada: sin esto, se perdería.
+    if parrafo.lugar.pagina > 0 || parrafo.es_imagen_agregada() {
         return Some(Cow::Borrowed(parrafo));
     }
     let mut resto = parrafo.clone();
@@ -364,7 +375,11 @@ pub fn armar(
                 let caja = parrafo.lugar.caja;
                 let (ancho, alto) = (caja.x1 - caja.x0, caja.y1 - caja.y0);
                 let hoja = ancho_de_la_hoja(parrafo.lugar.pagina);
-                let de_la_foto = (ancho / (hoja * PARTE_CON_TEXTO)).clamp(0.1, 1.0);
+                let normal = match parrafo.es_imagen_agregada() {
+                    // Su lugar es el de la palabra que tiene antes, así que no dice cuánto mide.
+                    true => 1.0,
+                    false => (ancho / (hoja * PARTE_CON_TEXTO)).clamp(0.1, 1.0),
+                };
                 let Archivo { ruta, proporcion } = imagen(parrafo);
                 let (pie, salto) = match pie_suelto.take() {
                     Some((_, pie, del_pie)) => (pie, del_pie.salto),
@@ -376,7 +391,7 @@ pub fn armar(
                         vacia if vacia.is_empty() => sin_describir(parrafo.tipo).to_string(),
                         descripcion => descripcion,
                     },
-                    ancho: estilo.ancho.map_or(de_la_foto, |a| f32::from(a) / 100.0),
+                    ancho: estilo.ancho.map_or(normal, |a| f32::from(a) / 100.0),
                     proporcion: proporcion.unwrap_or(alto / ancho),
                     pie,
                     estilo: Estilo {
@@ -442,7 +457,7 @@ fn numerar(capitulo: &mut Capitulo, numero: &mut usize) {
     });
     for (trozos, suelta) in trozos.chain(piezas) {
         for trozo in trozos {
-            if let Trozo::Nota { nota } = trozo {
+            if let Trozo::Nota { nota, .. } = trozo {
                 anotar(nota);
                 llamadas.push(nota);
             }
@@ -521,7 +536,7 @@ mod pruebas {
                         true => format!("_{}_", letras.texto),
                         false => letras.texto.clone(),
                     },
-                    Trozo::Nota { nota } => format!("{{{}: {}}}", nota.llamada, dice(nota)),
+                    Trozo::Nota { nota, .. } => format!("{{{}: {}}}", nota.llamada, dice(nota)),
                 })
                 .collect()
         };
@@ -731,10 +746,14 @@ mod pruebas {
         let (cursiva, normal) = (
             Enfasis {
                 cursiva: true,
-                negrita: false,
+                ..Enfasis::default()
             },
             Enfasis::default(),
         );
+        let grande = |enfasis| Enfasis {
+            tamano: Some(200),
+            ..enfasis
+        };
         let escribir = |palabras: &[(&str, Enfasis)]| {
             let mut renglon = Renglon::default();
             for (k, (texto, enfasis)) in palabras.iter().enumerate() {
@@ -756,6 +775,43 @@ mod pruebas {
             ]),
             ["Leyó ", "_Noches blancas_", " ayer."]
         );
+        // El espacio entre dos palabras grandes también es grande.
+        assert_eq!(
+            escribir(&[
+                ("Leyó", grande(normal)),
+                ("Noches", grande(cursiva)),
+                ("ayer.", grande(normal)),
+                ("Fin.", normal)
+            ]),
+            ["Leyó ", "_Noches_", " ayer.", " Fin."]
+        );
+    }
+
+    #[test]
+    fn una_imagen_agregada_ocupa_todo_el_ancho_y_no_es_la_portada() {
+        let mut revision = Revision::default();
+        let vista = crate::revision::pruebas::revisado(&["Elogio de la prueba"]);
+        let accion = crate::revision::Accion::AgregarImagenes {
+            despues_de: Some(vista[0].id),
+            archivos: vec!["nueva-1.jpg".to_string()],
+        };
+        revision.aplicar(accion, &vista);
+        let vista = revision.ver(
+            crate::revision::pruebas::libro(&["Elogio de la prueba"]).parrafos(),
+            &diccionario(),
+        );
+        assert!(parece_portada(&vista));
+        assert_eq!(cubierta_reemplazada(&vista), None);
+        let foto = Portada::Foto {
+            archivo: PathBuf::new(),
+        };
+        // La cubierta sale de la foto, donde la imagen no está: va en el texto.
+        let (capitulos, imagenes) = armar(&vista, &foto, |_| 1000.0, |_| de_la_pagina(0));
+        assert_eq!(imagenes.len(), 1);
+        assert!(matches!(
+            capitulos[0].piezas[..],
+            [Pieza::Figura { ancho, .. }] if ancho == 1.0
+        ));
     }
 
     #[test]

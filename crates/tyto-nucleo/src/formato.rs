@@ -10,6 +10,14 @@ use serde::{Deserialize, Serialize};
 pub struct Enfasis {
     pub cursiva: bool,
     pub negrita: bool,
+    /// El tamaño, en porcentaje del que le toca a su párrafo. Si no se dice, es ese.
+    pub tamano: Option<u16>,
+}
+
+impl Enfasis {
+    pub fn cambiar_tamano(&mut self, tamano: Option<u16>) {
+        self.tamano = tamano.map(|t| t.clamp(50, 300)).filter(|t| *t != 100);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,7 +49,8 @@ pub struct Estilo {
     pub espacio: bool,
     /// Empieza en una página nueva.
     pub salto: bool,
-    /// Qué parte del ancho del texto ocupa una imagen, de 10 a 100. Si no se dice, la de la foto.
+    /// Qué parte del ancho del texto ocupa una imagen, de 10 a 100. Si no se dice, la que ocupa en
+    /// la foto, o todo si la agregó quien revisa.
     pub ancho: Option<u8>,
 }
 
@@ -298,6 +307,21 @@ mod pruebas {
         let buenos = locos.dentro_de_lo_posible();
         assert_eq!((buenos.interior, buenos.exterior), (45.0, 10.0));
         assert_eq!((buenos.superior, buenos.inferior), (21.0, 12.0));
+    }
+
+    #[test]
+    fn el_tamano_normal_no_se_anota() {
+        let con = |tamano| {
+            let mut enfasis = Enfasis::default();
+            enfasis.cambiar_tamano(tamano);
+            enfasis.tamano
+        };
+        assert_eq!(con(Some(150)), Some(150));
+        assert_eq!(con(Some(9000)), Some(300));
+        assert_eq!((con(Some(100)), con(None)), (None, None));
+        // Lo que se guardó antes de que hubiera tamaños se sigue abriendo.
+        let vieja: Enfasis = serde_json::from_str(r#"{"cursiva":true,"negrita":false}"#).unwrap();
+        assert!(vieja.cursiva && vieja.tamano.is_none());
     }
 
     #[test]

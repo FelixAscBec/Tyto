@@ -973,6 +973,14 @@ mod pruebas {
                 cursiva: Some(true),
                 negrita: None,
             },
+            Accion::DarTamano {
+                ids: vec![primera],
+                tamano: Some(125),
+            },
+            Accion::AgregarImagenes {
+                despues_de: Some(primera),
+                archivos: vec!["nueva-1.jpg".into()],
+            },
             Accion::MoverParrafos {
                 ids: vec![primera],
                 sentido: Sentido::Abajo,
@@ -984,9 +992,12 @@ mod pruebas {
         }
         let antes = ver(&guardado);
         let textos: Vec<String> = antes.iter().map(ParrafoRevisado::texto).collect();
-        assert_eq!(textos, ["Un párrafo nuevo.", "dijo montaña.", "Pasa."]);
+        assert_eq!(textos, ["", "dijo montaña.", "Un párrafo nuevo.", "Pasa."]);
         assert_eq!(antes[1].estilo.alineacion, Some(Alineacion::Centro));
         assert!(antes[1].palabras[0].enfasis.cursiva);
+        assert_eq!(antes[1].palabras[0].enfasis.tamano, Some(125));
+        assert_eq!(antes[0].tipo, Tipo::Imagen);
+        assert_eq!(antes[0].imagen.as_deref(), Some("nueva-1.jpg"));
         drop(b);
         assert_eq!(ver(&t.biblioteca().retomar(id).unwrap()), antes);
     }

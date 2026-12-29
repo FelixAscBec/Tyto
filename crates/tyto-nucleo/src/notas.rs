@@ -151,6 +151,7 @@ impl Notas {
             }
             renglon.0.push(Trozo::Nota {
                 nota: nota.nota.clone(),
+                tamano: enfasis.tamano,
             });
             renglon.escribir(partes.despues, enfasis, false);
         }

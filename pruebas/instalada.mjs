@@ -287,6 +287,13 @@ try {
       return foto?.localName === "img" && foto.naturalWidth > 0`),
   );
   comprobar(true, "Agrega una foto detrás del párrafo");
+  // Se quita: con ella, el salto de página de más abajo no cambiaría cuántas páginas hay.
+  await pulsar("deshacer");
+  await insistir("quitar la foto al deshacer", 20, async () => (await parrafos()).length === despues.length);
+  await evaluar(`const texto = document.getElementById("texto");
+    texto.focus();
+    getSelection().selectAllChildren(texto.children[2]);
+    getSelection().collapseToEnd()`);
   await evaluar(`const tipo = document.getElementById("formato-tipo");
     tipo.value = "subtitulo";
     tipo.dispatchEvent(new Event("change", { bubbles: true }))`);

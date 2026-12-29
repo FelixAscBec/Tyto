@@ -1,10 +1,19 @@
-import { open } from "@tauri-apps/plugin-dialog";
+import { message, open } from "@tauri-apps/plugin-dialog";
 import { buscar, crear } from "./dom";
+import { FOTOS, elegirFotos } from "./orden";
 import * as paginas from "./paginas";
 import * as revision from "./revision";
 import * as texto from "./texto";
 import type { Punto, Zona } from "./texto";
-import type { Accion, Alineacion, CambioDeEstilo, Parrafo, Sangria, TipoDeParrafo } from "./tipos";
+import type {
+  Accion,
+  Alineacion,
+  CambioDeEstilo,
+  Palabra,
+  Parrafo,
+  Sangria,
+  TipoDeParrafo,
+} from "./tipos";
 
 /** Cuánto espera a que alguien deje de escribir para guardar. */
 const PAUSA = 700;
@@ -20,8 +29,12 @@ const tipo = buscar<HTMLSelectElement>("formato-tipo");
 const sangria = buscar<HTMLSelectElement>("sangria");
 const negrita = buscar<HTMLButtonElement>("negrita");
 const cursiva = buscar<HTMLButtonElement>("cursiva");
+const letraMenor = buscar<HTMLButtonElement>("letra-menor");
+const letraMayor = buscar<HTMLButtonElement>("letra-mayor");
+const tamano = buscar<HTMLSelectElement>("letra-tamano");
 const espacio = buscar<HTMLButtonElement>("espacio");
 const salto = buscar<HTMLButtonElement>("salto");
+const agregarFoto = buscar<HTMLButtonElement>("agregar-foto");
 const ancho = buscar<HTMLSelectElement>("ancho-imagen");
 const imagenOriginal = buscar<HTMLButtonElement>("imagen-original");
 const alineaciones = [...barra.querySelectorAll<HTMLButtonElement>("[data-alineacion]")];
@@ -371,6 +384,23 @@ const darEnfasis = (cual: "cursiva" | "negrita") =>
     return { accion: "dar_enfasis", ids: palabras.map((p) => p.id), [cual]: poner };
   });
 
+// Tamaño de la letra
+
+const TAMANOS = [...tamano.options].map((opcion) => Number(opcion.value));
+const tamanoDe = (palabra: Palabra) => palabra.enfasis.tamano ?? 100;
+
+const darTamano = (valor: number) =>
+  hacer(() => {
+    const ids = texto.palabrasOParrafo().map((p) => p.id);
+    return ids.length > 0
+      ? { accion: "dar_tamano", ids, tamano: valor === 100 ? null : valor }
+      : null;
+  });
+
+/** El tamaño que sigue al de la primera de estas palabras, si hay otro. */
+const tamanoVecino = ([primera]: Palabra[], sentido: 1 | -1): number | undefined =>
+  primera && TAMANOS[TAMANOS.indexOf(tamanoDe(primera)) + sentido];
+
 // Saltos de página
 
 const tieneSalto = (elemento: Element | null) => elemento?.classList.contains("salto") ?? false;
@@ -380,11 +410,7 @@ const ponerSalto = (cual: (actual: HTMLElement) => Element | null, valor: boolea
   hacer(() => {
     const actual = texto.seleccion()?.desde.elemento;
     const elemento = actual && cual(actual);
-    if (!elemento) return null;
-    const id =
-      elemento instanceof HTMLImageElement
-        ? Number(elemento.dataset.id)
-        : texto.parrafoDe(elemento as HTMLElement)?.palabras[0]?.id;
+    const id = elemento ? texto.primeraDe(elemento) : undefined;
     return id === undefined
       ? null
       : { accion: "dar_estilo", ids: [id], estilo: { cambio: "salto", valor } };
@@ -439,9 +465,13 @@ function ponerBotones() {
   }
   espacio.setAttribute("aria-pressed", String(estilo.espacio));
   salto.setAttribute("aria-pressed", String(estilo.salto));
-  salto.disabled = primero.tipo === "nota";
+  // Ni un salto ni una foto van en las notas.
+  salto.disabled = agregarFoto.disabled = primero.tipo === "nota";
   if (deUnaImagen) {
-    ancho.value = String(estilo.ancho ?? "");
+    ancho.value = String(texto.anchoDe(primero) ?? "");
+    // La que se agregó no tiene un tamaño en la foto.
+    const deLaFoto = ancho.options[0];
+    if (deLaFoto) deLaFoto.hidden = deLaFoto.disabled = primero.agregada;
     imagenOriginal.hidden = !primero.reemplazada;
     return;
   }
@@ -456,6 +486,12 @@ function ponerBotones() {
     const todas = palabras.length > 0 && palabras.every((p) => p.enfasis[cual]);
     boton.setAttribute("aria-pressed", String(todas));
   }
+  const cambiarian = texto.palabrasOParrafo();
+  const tamanos = new Set(cambiarian.map(tamanoDe));
+  // Si hay varios, la lista queda en blanco.
+  tamano.value = tamanos.size === 1 ? String([...tamanos][0]) : "";
+  letraMenor.disabled = tamanoVecino(cambiarian, -1) === undefined;
+  letraMayor.disabled = tamanoVecino(cambiarian, 1) === undefined;
   senalarEnLaFoto();
 }
 
@@ -475,6 +511,13 @@ tipo.addEventListener("change", async () => {
 });
 negrita.addEventListener("click", () => void darEnfasis("negrita"));
 cursiva.addEventListener("click", () => void darEnfasis("cursiva"));
+tamano.addEventListener("change", () => void darTamano(Number(tamano.value)));
+for (const [boton, sentido] of [[letraMenor, -1], [letraMayor, 1]] as const) {
+  boton.addEventListener("click", () => {
+    const valor = tamanoVecino(texto.palabrasOParrafo(), sentido);
+    if (valor !== undefined) void darTamano(valor);
+  });
+}
 for (const boton of alineaciones) {
   boton.addEventListener("click", () => {
     const valor = boton.dataset.alineacion as Alineacion;
@@ -518,11 +561,46 @@ function elegirImagen(id: number | null) {
 
 /** Pide un archivo y lo pone en lugar de la imagen. */
 export async function reemplazarImagen(id: number) {
-  const ruta = await open({
-    filters: [{ name: "Imágenes", extensions: ["jpg", "jpeg", "png", "webp", "heic", "heif"] }],
-  });
+  const ruta = await open({ filters: [{ name: "Imágenes", extensions: FOTOS }] });
   if (ruta) await revision.reemplazarImagen(id, ruta);
 }
+
+/**
+ * Cuántos párrafos e imágenes van a quedar antes de la foto nueva: va donde está el cursor, y si está
+ * a la mitad de un párrafo, lo corta.
+ */
+function antesDeLaFoto(): number | null {
+  const tocada = imagen === null ? null : texto.dibujoDe(imagen);
+  if (tocada) return texto.cuantosAntes(tocada) + 1;
+  const desde = (texto.seleccion() ?? recordada)?.desde;
+  if (!desde?.elemento.isConnected) return null;
+  const escrito = texto.textoDe(desde.elemento);
+  const hayAntes = escrito.slice(0, desde.letra).trim() !== "";
+  if (hayAntes && escrito.slice(desde.letra).trim() !== "") cortar(desde);
+  return texto.cuantosAntes(desde.elemento) + (hayAntes ? 1 : 0);
+}
+
+agregarFoto.addEventListener("click", async () => {
+  const rutas = await elegirFotos();
+  if (rutas.length === 0) return;
+  const antes = antesDeLaFoto();
+  if (antes === null) {
+    await message("Toca el lugar del texto donde va la foto y vuelve a agregarla.", { title: "Tyto" });
+    return;
+  }
+  // Al guardar se dibujan otra vez los párrafos, pero siguen siendo los mismos y en el mismo orden.
+  await guardar();
+  const anterior = antes > 0 ? texto.elementoEn(antes - 1) : undefined;
+  const id = anterior && texto.primeraDe(anterior);
+  if (antes > 0 && id === undefined) return;
+  if (!(await revision.agregarImagenes(id ?? null, rutas))) return;
+  const nueva = texto.elementoEn(antes);
+  if (!(nueva instanceof HTMLImageElement)) return;
+  // Mientras no cargue no mide nada, y no se sabría hasta dónde bajar para verla.
+  await nueva.decode().catch(() => {});
+  listas[0]?.focus({ preventScroll: true });
+  elegirImagen(Number(nueva.dataset.id));
+});
 
 buscar("cambiar-imagen").addEventListener("click", async () => {
   if (imagen === null) return;

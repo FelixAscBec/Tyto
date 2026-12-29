@@ -184,16 +184,17 @@ async function intentar<T>(hacer: () => Promise<T>): Promise<T | null> {
 }
 
 /** De clara a oscura y al revés. Para seguir a la computadora está la configuración. */
-const oscura = matchMedia("(prefers-color-scheme: dark)");
+const apariencia = matchMedia("(prefers-color-scheme: dark)");
+// Se pregunta otra vez cada vez: la de arriba no se pone al día hasta que la ventana se dibuja.
+const laOtra = () =>
+  matchMedia("(prefers-color-scheme: dark)").matches ? "clara" : "oscura";
 const tema = buscar("tema");
 const nombrarTema = () => {
-  tema.title = `Cambiar a la apariencia ${oscura.matches ? "clara" : "oscura"}`;
+  tema.title = `Cambiar a la apariencia ${laOtra()}`;
 };
 nombrarTema();
-oscura.addEventListener("change", nombrarTema);
-tema.addEventListener("click", () =>
-  intentar(() => configuracion.vestir(oscura.matches ? "clara" : "oscura")),
-);
+apariencia.addEventListener("change", nombrarTema);
+tema.addEventListener("click", () => intentar(() => configuracion.vestir(laOtra())));
 
 buscar("volver").addEventListener("click", irALaBiblioteca);
 buscar("nuevo").addEventListener("click", async () => {

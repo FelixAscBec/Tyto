@@ -245,6 +245,23 @@ export function soltarZona(zona: Zona) {
 
 const puestoDe = (elemento: Element) => puestos.find((p) => p.elemento === elemento);
 
+const estaVacio = (elemento: Element) =>
+  !(elemento instanceof HTMLImageElement) && textoDe(elemento).trim() === "";
+
+/** Cuántos párrafos e imágenes hay en el texto antes de un elemento. Uno vacío no cuenta. */
+export function cuantosAntes(elemento: Element): number {
+  const todos = [...apartados.texto.children];
+  return todos.slice(0, todos.indexOf(elemento)).filter((e) => !estaVacio(e)).length;
+}
+
+export const elementoEn = (orden: number) => apartados.texto.children[orden];
+
+/** El número de una imagen, o el de la primera palabra de un párrafo. */
+export const primeraDe = (elemento: Element): number | undefined =>
+  elemento instanceof HTMLImageElement
+    ? Number(elemento.dataset.id)
+    : parrafoDe(elemento as HTMLElement)?.palabras[0]?.id;
+
 /** El párrafo que se ve en un elemento, como está guardado. */
 export function parrafoDe(elemento: HTMLElement): Parrafo | undefined {
   const zona = zonaDe(elemento);
@@ -253,6 +270,8 @@ export function parrafoDe(elemento: HTMLElement): Parrafo | undefined {
 }
 
 export const palabra = (id: number) => palabras.get(id)?.palabra;
+/** Lo que se ve de una palabra o de una imagen. */
+export const dibujoDe = (id: number) => dibujos.get(id);
 
 /** Primero las del texto y después las de las notas, que es como se revisan. */
 export const todas = () => {
@@ -442,12 +461,27 @@ function ponerSeleccion(guardada: [PuntoGuardado, PuntoGuardado] | null) {
   if (desde && hasta) seleccionar(desde, hasta);
 }
 
+/** Si es solo el cursor, sin nada seleccionado. */
+const esSoloCursor = ({ desde, hasta }: { desde: Punto; hasta: Punto }) =>
+  desde.elemento === hasta.elemento && desde.letra === hasta.letra;
+
+/** Las palabras que toca lo seleccionado o, sin nada seleccionado, las de todo el párrafo. */
+export function palabrasOParrafo(): Palabra[] {
+  const actual = seleccion();
+  if (!actual) return [];
+  const palabras = esSoloCursor(actual)
+    ? parrafosSeleccionados().flatMap((p) => p.palabras)
+    : palabrasSeleccionadas();
+  // La de una imagen es su descripción, que no se ve.
+  return palabras.filter(({ id }) => nombreDeRecorte(tipoDe(id)) === "");
+}
+
 /** Las palabras que toca lo seleccionado, o la del cursor. */
 export function palabrasSeleccionadas(): Palabra[] {
   const actual = seleccion();
   if (!actual) return [];
   const { desde, hasta } = actual;
-  const vacia = desde.elemento === hasta.elemento && desde.letra === hasta.letra;
+  const vacia = esSoloCursor(actual);
   const tocadas: Palabra[] = [];
   for (let e: Element | null = desde.elemento; e; e = e.nextElementSibling) {
     let letra = 0;
@@ -507,7 +541,8 @@ export const etiquetas: Partial<Record<Parrafo["tipo"], "h2" | "h3" | "h4" | "h5
   subapartado: "h5",
 };
 
-function crearParrafo({ tipo, estilo, palabras: contenido, recorte }: Parrafo): HTMLElement {
+function crearParrafo(parrafoDelLibro: Parrafo): HTMLElement {
+  const { tipo, estilo, palabras: contenido, recorte } = parrafoDelLibro;
   const [primera] = contenido;
   const clases = [
     tipo,
@@ -527,7 +562,8 @@ function crearParrafo({ tipo, estilo, palabras: contenido, recorte }: Parrafo): 
       draggable: false,
     });
     elemento.dataset.id = String(primera.id);
-    if (estilo.ancho !== null) elemento.style.width = `${estilo.ancho}%`;
+    const ancho = anchoDe(parrafoDelLibro);
+    if (ancho !== null) elemento.style.width = `${ancho}%`;
     dibujos.set(primera.id, elemento);
     return elemento;
   }
@@ -546,6 +582,9 @@ function crearParrafo({ tipo, estilo, palabras: contenido, recorte }: Parrafo): 
   return parrafo;
 }
 
+/** Qué parte del ancho del texto ocupa una imagen. `null` si es la que ocupa en la foto. */
+export const anchoDe = ({ estilo, agregada }: Parrafo) => estilo.ancho ?? (agregada ? 100 : null);
+
 /** Vacío si no es un recorte de la foto. */
 export function nombreDeRecorte(tipo: Parrafo["tipo"] | undefined): string {
   const nombres: Partial<Record<Parrafo["tipo"], string>> = {
@@ -562,6 +601,7 @@ function crearPalabra({ id, texto, duda, enfasis }: Palabra): HTMLElement {
   if (duda) elemento.classList.add("duda", duda.clase);
   if (enfasis.cursiva) elemento.classList.add("cursiva");
   if (enfasis.negrita) elemento.classList.add("negrita");
+  if (enfasis.tamano !== null) elemento.style.fontSize = `${enfasis.tamano}%`;
   const dudosas = duda?.clase === "letras" ? duda.letras : [];
   let i = 0;
   // La llamada de una nota va aparte: en muchas letras, sus cifras no son todas del mismo tamaño.

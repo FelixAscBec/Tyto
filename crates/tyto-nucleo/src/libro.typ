@@ -21,10 +21,11 @@
 #let sin-sangria = (amount: 0pt, all: true)
 #let separados = ajustes.separacion == "espacio"
 #let entre-renglones = diseno.entre_renglones * 1em
+#let entre-parrafos = if separados { entre-renglones + 0.75em } else { entre-renglones }
 #set par(
   justify: ajustes.justificar,
   leading: entre-renglones,
-  spacing: if separados { entre-renglones + 0.75em } else { entre-renglones },
+  spacing: entre-parrafos,
   first-line-indent: if separados { sin-sangria } else { con-sangria },
 )
 
@@ -111,11 +112,14 @@
 
 // Cuerpo
 
+#let con-tamano(tamano, cuerpo) = {
+  if tamano == none { cuerpo } else { text(size: tamano / 100 * 1em, cuerpo) }
+}
 #let letras(tramo) = {
   let cuerpo = [#tramo.texto]
   if tramo.cursiva { cuerpo = emph(cuerpo) }
   if tramo.negrita { cuerpo = strong(cuerpo) }
-  cuerpo
+  con-tamano(tramo.tamano, cuerpo)
 }
 #let parrafos(nota) = nota.parrafos.map(p => p.map(letras).join()).join(parbreak())
 
@@ -130,16 +134,26 @@
 }
 #let trozos(lista) = {
   for trozo in lista {
-    if trozo.clase == "texto" { letras(trozo) } else { llamada(trozo.nota) }
+    if trozo.clase == "texto" {
+      letras(trozo)
+    } else { con-tamano(trozo.tamano, llamada(trozo.nota)) }
   }
 }
 
 #let lados = (izquierda: left, centro: center, derecha: right, justificado: left)
 
 // Pone el estilo que eligió quien revisó. Un renglón corto no se estira, y centrado no lleva sangría.
-#let con-estilo(estilo, cuerpo) = {
+#let con-estilo(estilo, lista) = {
+  // Si todas sus letras cambian de tamaño, lo que queda libre entre los renglones cambia igual.
+  let tamanos = lista.map(trozo => trozo.tamano).dedup()
+  let parte = if tamanos.len() == 1 and tamanos.first() != none { tamanos.first() / 100 } else { 1 }
+  let parrafo = par(
+    leading: entre-renglones * parte,
+    spacing: entre-parrafos * parte,
+    trozos(lista),
+  )
   if estilo.alineacion == none and estilo.sangria == none and not estilo.espacio {
-    return par(cuerpo)
+    return parrafo
   }
   let normal = if ajustes.justificar { "justificado" } else { "izquierda" }
   let alineacion = if estilo.alineacion == none { normal } else { estilo.alineacion }
@@ -157,7 +171,7 @@
         justify: alineacion == "justificado",
         first-line-indent: if sangria == "primera" { con-sangria } else { sin-sangria },
       )
-      par(cuerpo)
+      parrafo
     },
   )
 }
@@ -265,7 +279,7 @@
       // Para saber en qué página quedó cada párrafo.
       if i < capitulo.parrafos.len() [#metadata(capitulo.parrafos.at(i)) <parrafo>]
       if pieza.clase == "parrafo" {
-        con-estilo(pieza.estilo, trozos(pieza.trozos))
+        con-estilo(pieza.estilo, pieza.trozos)
       } else if pieza.clase == "subtitulo" {
         heading(
           level: pieza.nivel,

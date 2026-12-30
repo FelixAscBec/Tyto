@@ -68,7 +68,7 @@ export type Estilo = {
   espacio: boolean;
   /** Empieza en una página nueva. */
   salto: boolean;
-  /** Qué parte del ancho del texto ocupa una imagen, de 10 a 100. */
+  /** Qué parte del ancho del texto ocupa una imagen, de 10 a 100. Sin él, la de la foto. */
   ancho: number | null;
 };
 
@@ -89,12 +89,15 @@ export type Parrafo = {
   recorte: string | null;
   /** Si no es la imagen de la foto, sino otra que se puso en su lugar. */
   reemplazada: boolean;
+  /** Si es una imagen que no estaba en la foto. */
+  agregada: boolean;
 };
 
 export type Palabra = {
   id: number;
   texto: string;
-  enfasis: { cursiva: boolean; negrita: boolean };
+  /** El tamaño va en porcentaje del que le toca a su párrafo. Sin él, es ese. */
+  enfasis: { cursiva: boolean; negrita: boolean; tamano: number | null };
   lugares: Lugar[];
   duda: Duda | null;
 };
@@ -120,6 +123,7 @@ export type Accion =
   | { accion: "cambiar_tipo"; ids: number[]; tipo: TipoDeParrafo }
   | { accion: "dar_estilo"; ids: number[]; estilo: CambioDeEstilo }
   | { accion: "dar_enfasis"; ids: number[]; cursiva?: boolean; negrita?: boolean }
+  | { accion: "dar_tamano"; ids: number[]; tamano: number | null }
   | { accion: "mover_parrafos"; ids: number[]; sentido: "arriba" | "abajo" }
   | { accion: "poner_imagen"; id: number; archivo: string | null }
   | { accion: "aceptar_signos"; signo: Signo }

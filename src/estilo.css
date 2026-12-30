@@ -977,11 +977,12 @@ legend {
   display: flex;
 }
 
-.grupo button {
+.grupo button,
+.grupo select {
   border-radius: 0;
 }
 
-.grupo button:not(:first-child) {
+.grupo :is(button, select):not(:first-child) {
   margin-left: -1px;
 }
 

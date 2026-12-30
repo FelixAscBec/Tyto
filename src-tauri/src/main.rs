@@ -57,6 +57,7 @@ fn main() {
             ordenes::agregar_fotos,
             ordenes::revisar,
             ordenes::reemplazar_imagen,
+            ordenes::agregar_imagenes,
             ordenes::detalle,
             ordenes::buscar,
             ordenes::recordar_lugar,

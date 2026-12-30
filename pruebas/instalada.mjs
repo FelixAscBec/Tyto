@@ -271,6 +271,29 @@ try {
       despues[2][1] === "Escrito en el editor",
     "Escribe un párrafo nuevo en el editor",
   );
+  await pulsar("letra-mayor");
+  await insistir("agrandar las letras del párrafo", 20, () =>
+    evaluar(`const palabras = [...document.getElementById("texto").children[2].querySelectorAll("[data-id]")];
+      return palabras.length === 4 && palabras.every((p) => p.style.fontSize === "115%")`),
+  );
+  comprobar(true, "Agranda las letras del párrafo");
+  // Por su orden y no por el botón, que abre una ventana del sistema.
+  const palabra = await evaluar(
+    `return Number(document.getElementById("texto").children[2].querySelector("[data-id]").dataset.id)`,
+  );
+  await app("agregar_imagenes", { despuesDe: palabra, rutas: [FOTOS[0]] });
+  await insistir("mostrar la foto agregada", 20, () =>
+    evaluar(`const foto = document.getElementById("texto").children[3];
+      return foto?.localName === "img" && foto.naturalWidth > 0`),
+  );
+  comprobar(true, "Agrega una foto detrás del párrafo");
+  // Se quita: con ella, el salto de página de más abajo no cambiaría cuántas páginas hay.
+  await pulsar("deshacer");
+  await insistir("quitar la foto al deshacer", 20, async () => (await parrafos()).length === despues.length);
+  await evaluar(`const texto = document.getElementById("texto");
+    texto.focus();
+    getSelection().selectAllChildren(texto.children[2]);
+    getSelection().collapseToEnd()`);
   await evaluar(`const tipo = document.getElementById("formato-tipo");
     tipo.value = "subtitulo";
     tipo.dispatchEvent(new Event("change", { bubbles: true }))`);

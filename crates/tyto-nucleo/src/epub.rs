@@ -326,15 +326,15 @@ impl Textos {
         for trozo in trozos {
             match trozo {
                 Trozo::Texto(letras) => salida.push_str(&con_enfasis(letras)),
-                Trozo::Nota { nota } => {
+                Trozo::Nota { nota, tamano } => {
                     let n = nota.numero;
                     let llamada = escapar(&nota.llamada);
                     let destino = self.lugar_de_la_nota.get(&n);
-                    let _ = write!(
-                        salida,
+                    let enlace = format!(
                         r##"<a class="llamada" epub:type="noteref" role="doc-noteref" id="llamada-{n}" href="{}#nota-{n}">{llamada}</a>"##,
                         destino.map_or("", String::as_str)
                     );
+                    salida.push_str(&con_tamano(enlace, *tamano));
                     if destino.is_some() {
                         self.lugar_de_la_llamada.insert(n, archivo.to_string());
                         continue;
@@ -383,7 +383,15 @@ fn con_enfasis(letras: &Letras) -> String {
     if letras.enfasis.negrita {
         texto = format!("<strong>{texto}</strong>");
     }
-    texto
+    con_tamano(texto, letras.enfasis.tamano)
+}
+
+/// En proporción, para que quien lee pueda agrandar todo el libro.
+fn con_tamano(texto: String, tamano: Option<u16>) -> String {
+    match tamano {
+        Some(tamano) => format!(r#"<span style="font-size: {tamano}%">{texto}</span>"#),
+        None => texto,
+    }
 }
 
 /// El atributo `class` de un párrafo, vacío si va como los demás.
@@ -677,7 +685,11 @@ mod pruebas {
             nombre: "Uno".to_string(),
             titulo: vec![vec![texto("Uno")]],
             piezas: vec![
-                parrafo(vec![texto("Las musas"), Trozo::Nota { nota }, texto(".")]),
+                parrafo(vec![
+                    texto("Las musas"),
+                    Trozo::Nota { nota, tamano: None },
+                    texto("."),
+                ]),
                 Pieza::NotaSuelta { nota: suelta },
             ],
             ..Capitulo::default()
@@ -759,6 +771,7 @@ mod pruebas {
             enfasis: Enfasis {
                 cursiva: true,
                 negrita: true,
+                tamano: Some(150),
             },
         });
         let mut zip = abrir(&libro(vec![Capitulo {
@@ -769,7 +782,7 @@ mod pruebas {
             ..Capitulo::default()
         }]));
         assert!(leer(&mut zip, "EPUB/capitulo-001.xhtml").contains(
-            r#"<p class="derecha espacio salto">Leyó <strong><em>Noches &amp; días</em></strong></p>"#
+            r#"<p class="derecha espacio salto">Leyó <span style="font-size: 150%"><strong><em>Noches &amp; días</em></strong></span></p>"#
         ));
     }
 

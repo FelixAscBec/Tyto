@@ -92,6 +92,8 @@ struct ParrafoEnPantalla {
     recorte: Option<PathBuf>,
     /// Si no es la imagen de la foto, sino otra que se puso en su lugar.
     reemplazada: bool,
+    /// Si es una imagen que no estaba en la foto.
+    agregada: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -141,7 +143,7 @@ pub struct LibroAbierto {
     avisos: Channel<Aviso>,
     /// Donde están las fotos de las hojas y los recortes.
     carpeta: PathBuf,
-    /// Donde están las imágenes que se pusieron en lugar de las de la foto.
+    /// Donde están las imágenes que se agregaron o se pusieron en lugar de las de la foto.
     imagenes: PathBuf,
     libro: Libro,
     revision: Revision,
@@ -307,17 +309,38 @@ impl LibroAbierto {
 
     /// Pone otra imagen en lugar de la de la foto. La elegida se copia: la original no se toca.
     pub fn reemplazar_imagen(&mut self, id: IdPalabra, ruta: &Path) -> Result<u64> {
+        let archivo = Some(self.copiar_imagen(ruta, &id.numero().to_string())?);
+        self.revisar(Accion::PonerImagen { id, archivo }, self.version)
+    }
+
+    /// Agrega imágenes detrás del párrafo de una palabra, o al principio del libro. Las elegidas se
+    /// copian: las originales no se tocan.
+    pub fn agregar_imagenes(
+        &mut self,
+        despues_de: Option<IdPalabra>,
+        rutas: &[PathBuf],
+    ) -> Result<u64> {
+        // Si una no se puede abrir, no se agrega ninguna.
+        let copias = rutas.iter().map(|ruta| self.copiar_imagen(ruta, "nueva"));
+        let accion = Accion::AgregarImagenes {
+            despues_de,
+            archivos: copias.collect::<Result<_>>()?,
+        };
+        self.revisar(accion, self.version)
+    }
+
+    /// Devuelve el nombre de la copia, que empieza con `prefijo`.
+    fn copiar_imagen(&self, ruta: &Path, prefijo: &str) -> Result<String> {
         let foto = abrir_foto(ruta)?;
         fs::create_dir_all(&self.imagenes).context("No se pudo crear la carpeta de imágenes")?;
         // Un nombre nuevo cada vez: la anterior hace falta si se deshace el cambio.
         let archivo = (1..)
-            .map(|n| format!("{}-{n}.jpg", id.numero()))
+            .map(|n| format!("{prefijo}-{n}.jpg"))
             .find(|archivo| !self.imagenes.join(archivo).exists())
             .context("No se pudo guardar la imagen")?;
         let foto = fotos::reducir(&foto, fotos::ALTO_DE_IMAGEN);
         fotos::guardar(&foto, &self.imagenes.join(&archivo))?;
-        let archivo = Some(archivo);
-        self.revisar(Accion::PonerImagen { id, archivo }, self.version)
+        Ok(archivo)
     }
 
     pub fn detalle(&self, id: IdPalabra) -> Option<Detalle> {
@@ -387,7 +410,8 @@ impl LibroAbierto {
                 .tipo
                 .es_recorte()
                 .then(|| self.archivo_de_la_imagen(parrafo)),
-            reemplazada: parrafo.imagen.is_some(),
+            reemplazada: parrafo.imagen.is_some() && !parrafo.es_imagen_agregada(),
+            agregada: parrafo.es_imagen_agregada(),
             palabras: parrafo
                 .palabras
                 .iter()

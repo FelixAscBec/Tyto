@@ -95,6 +95,10 @@ export const mandar = (armar: () => Accion | null) =>
 export const reemplazarImagen = (id: number, ruta: string) =>
   enTurno(() => invoke<number>("reemplazar_imagen", { id, ruta }));
 
+/** Sin `despuesDe`, van al principio del libro. */
+export const agregarImagenes = (despuesDe: number | null, rutas: string[]) =>
+  enTurno(() => invoke<number>("agregar_imagenes", { despuesDe, rutas }));
+
 function enTurno(pedir: () => Promise<number | null>): Promise<boolean> {
   const hacer = async () => {
     try {
@@ -127,9 +131,9 @@ export async function elegir(id: number) {
   estarEn(id);
   texto.resaltar(id);
   paginas.marcar(palabra.lugares);
-  recortes.replaceChildren(
-    ...palabra.lugares.map(paginas.recortar).filter((r) => r !== null),
-  );
+  // Una imagen que se agregó no está en la foto: su lugar es el de la palabra que tiene antes.
+  const lugares = texto.parrafoCon(id)?.agregada ? [] : palabra.lugares;
+  recortes.replaceChildren(...lugares.map(paginas.recortar).filter((r) => r !== null));
   campo.value = palabra.texto;
   const recorte = texto.nombreDeRecorte(texto.tipoDe(id));
   campo.placeholder = recorte ? "Descripción" : "";
@@ -194,8 +198,11 @@ export function cerrar() {
 function ponerMotivo({ id, duda }: Palabra) {
   const recorte = texto.nombreDeRecorte(texto.tipoDe(id));
   if (recorte) {
-    const cual = texto.parrafoCon(id)?.reemplazada ? "la que pusiste" : "como está en la foto";
-    motivo.textContent = `${recorte}. Saldrá ${cual}. Si la describes, también servirá a quien no puede verla.`;
+    const parrafo = texto.parrafoCon(id);
+    const cual = parrafo?.agregada
+      ? "La agregaste tú"
+      : `Saldrá ${parrafo?.reemplazada ? "la que pusiste" : "como está en la foto"}`;
+    motivo.textContent = `${recorte}. ${cual}. Si la describes, también servirá a quien no puede verla.`;
   } else if (duda?.clase === "llamada") {
     motivo.textContent = "Parece la llamada de una nota, pero no se sabe de cuál. Escribe el número de su nota entre paréntesis, como (14).";
   } else if (detalle?.original) {

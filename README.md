@@ -20,10 +20,10 @@ Todo ocurre en tu equipo: no sube nada a internet. Funciona en Windows, macOS y 
 - Sugiere correcciones, propone los signos `¡` y `—` que el OCR confunde, y permite deshacer.
 - Cuenta las dudas que faltan y las que ya resolviste.
 - Tiene un editor para escribir, cortar, unir y mover párrafos, y darles tipo, posición, sangría,
-  negritas, cursivas y saltos de página.
+  tamaño de letra, negritas, cursivas y saltos de página.
 - Guarda las notas al pie en su propio apartado, las numera de corrido y pone sus llamadas como números
   elevados: «musas (14)» queda como «musas¹⁴».
-- Reemplaza las imágenes de la foto por otras.
+- Agrega fotos tuyas donde quieras, y reemplaza las imágenes del libro por otras.
 - Busca y reemplaza en todo el libro, mostrando cada cambio antes de hacerlo.
 - Empieza desde un PDF o desde fotos JPG, PNG, WebP o HEIC, que se ordenan antes de leer.
 - Guarda solo cada página y cada corrección. Al abrir un libro, sigue donde te quedaste.
@@ -58,6 +58,12 @@ minutos en una Mac M1 Pro. Las mediciones están en [fase0/README.md](fase0/READ
   se puede apagar en **Configuración**.
 - Las imágenes salen como están en la foto. Al tocar una se puede reemplazar, describir, cambiar de
   tamaño o quitar.
+- Una foto que agregas va donde está el cursor y ocupa todo el ancho, hasta que elijas otro tamaño. Si
+  la agregas a la mitad de un párrafo, lo corta. Su pie es el párrafo que tenga justo antes o después,
+  marcado como «Pie de foto».
+- El tamaño de la letra va en porcentaje. Cambia lo seleccionado o, sin nada seleccionado, el párrafo
+  completo. Si después cambias la letra de todo el PDF, o quien lee agranda la de su lector, la
+  proporción se conserva.
 - El margen interior del PDF es el del lomo: cambia de lado en cada página, para imprimirlo por los dos
   lados. Los márgenes de un EPUB los pone cada lector.
 - Un salto de página empieza un párrafo en una página nueva, en el PDF y en el EPUB. Entre dos títulos

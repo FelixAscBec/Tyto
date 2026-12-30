@@ -420,6 +420,7 @@ mod pruebas {
                     enfasis: Enfasis {
                         cursiva: true,
                         negrita: true,
+                        tamano: Some(150),
                     },
                 }),
             ],
@@ -428,7 +429,10 @@ mod pruebas {
         let mut piezas = vec![Pieza::Parrafo {
             trozos: vec![
                 Trozo::Texto(letras("Dijo")),
-                Trozo::Nota { nota: nota(1) },
+                Trozo::Nota {
+                    nota: nota(1),
+                    tamano: None,
+                },
                 Trozo::Texto(letras(".")),
             ],
             estilo: Estilo::default(),
@@ -536,6 +540,47 @@ mod pruebas {
             })
         };
         assert!(hoja(Hoja::Libro) > hoja(Hoja::Carta));
+    }
+
+    #[test]
+    fn un_parrafo_mas_grande_ocupa_mas_en_proporcion() {
+        // Cuánto mide de alto un párrafo que cabe en una página, por lo que baja el que le sigue.
+        let alto = |tamano, tipo: fn(Vec<Trozo>) -> Pieza| {
+            let mut edicion = libro(AjustesDeExportar::default());
+            let grande = Trozo::Texto(Letras {
+                texto: "la ".repeat(75),
+                enfasis: Enfasis {
+                    tamano,
+                    ..Enfasis::default()
+                },
+            });
+            edicion.capitulos[0].piezas = vec![
+                tipo(vec![grande]),
+                Pieza::Parrafo {
+                    trozos: vec![Trozo::Texto(letras("Fin."))],
+                    estilo: Estilo::default(),
+                },
+            ];
+            let vista = VistaPrevia::componer(&edicion).unwrap();
+            let [uno, dos] = [1, 2].map(|n| vista.lugar_de(IdPalabra::de_numero(n)).unwrap());
+            assert_eq!(uno.pagina, dos.pagina);
+            dos.altura - uno.altura
+        };
+        let parrafo: fn(Vec<Trozo>) -> Pieza = |trozos| Pieza::Parrafo {
+            trozos,
+            estilo: Estilo::default(),
+        };
+        let titulo: fn(Vec<Trozo>) -> Pieza = |trozos| Pieza::Subtitulo {
+            nivel: 2,
+            trozos,
+            estilo: Estilo::default(),
+        };
+        for tipo in [parrafo, titulo] {
+            // Al doble de tamaño caben la mitad de palabras en renglones del doble de alto. Si los
+            // renglones siguieran igual de juntos, apenas llegaría al triple.
+            let veces = alto(Some(200), tipo) / alto(None, tipo);
+            assert!((3.4..5.0).contains(&veces), "{veces}");
+        }
     }
 
     #[test]

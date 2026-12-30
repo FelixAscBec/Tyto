@@ -50,7 +50,7 @@ impl Tipo {
         }
     }
 
-    /// Los que puede elegir quien revisa.
+    /// Los que puede llevar un párrafo que cambió quien revisa.
     pub fn de_nombre(nombre: &str) -> Option<Self> {
         [
             Self::Titulo,
@@ -60,9 +60,15 @@ impl Tipo {
             Self::Texto,
             Self::Nota,
             Self::PieDeFoto,
+            Self::Imagen,
         ]
         .into_iter()
         .find(|tipo| tipo.nombre() == nombre)
+    }
+
+    /// Si un párrafo puede pasar a ser esto. Una imagen se agrega, pero un texto no se vuelve una.
+    pub fn se_puede_elegir(self) -> bool {
+        !self.es_recorte() && !self.es_de_la_pagina()
     }
 
     /// El nivel de un título, del 1 al 4. `None` si no es un título.

@@ -1,9 +1,11 @@
 //! De dónde salen las páginas de un libro: un PDF, fotos sueltas, o un PDF con fotos agregadas.
 
+use std::fs;
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
-use image::{DynamicImage, ImageDecoder, ImageReader, RgbImage};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbImage};
 
 use crate::pdf::ArchivoPdf;
 
@@ -80,16 +82,50 @@ pub fn abrir_foto(ruta: &Path) -> Result<RgbImage> {
         return RgbImage::from_raw(foto.width as u32, foto.height as u32, rgb)
             .with_context(|| format!("La foto {} está incompleta", nombre()));
     }
-    let abrir = || -> Result<RgbImage> {
-        let mut lector = ImageReader::open(ruta)?.with_guessed_format()?;
-        lector.no_limits();
-        let mut decodificador = lector.into_decoder()?;
-        let giro = decodificador.orientation()?;
-        let mut imagen = DynamicImage::from_decoder(decodificador)?;
-        imagen.apply_orientation(giro);
-        Ok(sobre_blanco(imagen))
-    };
-    abrir().with_context(|| format!("No se pudo abrir la foto {}", nombre()))
+    fs::read(ruta)
+        .map_err(Into::into)
+        .and_then(|datos| leer_foto(&datos))
+        .with_context(|| format!("No se pudo abrir la foto {}", nombre()))
+}
+
+fn leer_foto(datos: &[u8]) -> Result<RgbImage> {
+    let mut lector = ImageReader::new(Cursor::new(datos)).with_guessed_format()?;
+    if lector.format() == Some(ImageFormat::Jpeg) && !jpg_completo(datos) {
+        bail!("El archivo está incompleto y le falta parte de la imagen");
+    }
+    lector.no_limits();
+    let mut decodificador = lector.into_decoder()?;
+    let giro = decodificador.orientation()?;
+    let mut imagen = DynamicImage::from_decoder(decodificador)?;
+    imagen.apply_orientation(giro);
+    Ok(sobre_blanco(imagen))
+}
+
+/// Si el archivo llega hasta su marca de fin. Al decodificador no le importa: pinta de gris lo que
+/// falte, y esa parte del texto se perdería sin que nadie lo notara.
+fn jpg_completo(datos: &[u8]) -> bool {
+    const FIN: u8 = 0xD9;
+    // Después de la marca de inicio, que mide dos bytes.
+    let mut lugar = 2;
+    loop {
+        // Dentro de la imagen, un 0xFF seguido de estos no es una marca que la termine.
+        let marca = datos
+            .get(lugar..)
+            .unwrap_or_default()
+            .windows(2)
+            .position(|par| par[0] == 0xFF && !matches!(par[1], 0x00 | 0xD0..=0xD7 | 0xFF));
+        let Some(marca) = marca.map(|avance| lugar + avance) else {
+            return false;
+        };
+        if datos[marca + 1] == FIN {
+            return true;
+        }
+        // Se salta entera: la miniatura que guarda el celular es otro JPG, con su propio fin.
+        let Some(&[alto, bajo]) = datos.get(marca + 2..marca + 4) else {
+            return false;
+        };
+        lugar = marca + 2 + usize::from(u16::from_be_bytes([alto, bajo]));
+    }
 }
 
 /// Lo transparente se ve blanco, como el papel. Si solo se quitara, saldría negro.
@@ -199,6 +235,47 @@ mod pruebas {
             .map(|(a, b)| u64::from(a.abs_diff(*b)))
             .sum();
         assert!(suma / (heic.len() as u64) < 6, "las fotos no se parecen");
+    }
+
+    #[test]
+    fn una_foto_incompleta_no_se_abre() {
+        let carpeta = Path::new(env!("CARGO_MANIFEST_DIR")).join("pruebas");
+        let jpg = fs::read(carpeta.join("girada.jpg")).unwrap();
+        let en = |formato| {
+            let mut datos = Cursor::new(Vec::new());
+            let foto = leer_foto(&jpg).unwrap();
+            foto.write_to(&mut datos, formato).unwrap();
+            datos.into_inner()
+        };
+        for foto in [en(ImageFormat::Png), en(ImageFormat::WebP), jpg.clone()] {
+            assert!(leer_foto(&foto).is_ok());
+            for falta in [foto.len() / 2, foto.len() / 20] {
+                assert!(leer_foto(&foto[..foto.len() - falta]).is_err());
+            }
+        }
+        // Una copia interrumpida también puede dejar el resto en ceros.
+        let mut en_ceros = jpg.clone();
+        en_ceros[jpg.len() / 2..].fill(0);
+        assert!(leer_foto(&en_ceros).is_err());
+    }
+
+    #[test]
+    fn el_fin_de_la_miniatura_no_es_el_de_la_foto() {
+        let miniatura = [0xFF, 0xE1, 0x00, 0x06, 0xFF, 0xD8, 0xFF, 0xD9];
+        let imagen = [0xFF, 0xDA, 0x00, 0x02, 0x12, 0xFF, 0x00, 0xFF, 0xD0, 0x34];
+        let mut jpg = [&[0xFF, 0xD8], &miniatura[..], &imagen[..]].concat();
+        assert!(!jpg_completo(&jpg));
+        jpg.extend([0xFF, 0xD9]);
+        assert!(jpg_completo(&jpg));
+    }
+
+    #[test]
+    fn lo_que_siga_al_fin_de_un_jpg_no_estorba() {
+        // Algunos celulares guardan ahí un video.
+        let carpeta = Path::new(env!("CARGO_MANIFEST_DIR")).join("pruebas");
+        let mut jpg = fs::read(carpeta.join("girada.jpg")).unwrap();
+        jpg.extend([0x00, 0xFF, 0xE1, 0x12, 0x34]);
+        assert!(leer_foto(&jpg).is_ok());
     }
 
     #[test]
